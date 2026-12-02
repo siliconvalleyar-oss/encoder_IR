@@ -35,10 +35,16 @@ BINARY    := $(BIN_DIR)/$(TARGET)
 
 # --- Archivos fuente (todos los .cpp de src/ y subdirectorios) ---------------
 SRCS := $(shell find $(SRC_DIR) -name '*.cpp')
-# En modo simulación, excluimos el OLED original y usamos el stub
-SRCS := $(filter-out src/oled/SSD1306_OLED.cpp,$(SRCS))
-ifeq (FALSE,1)
-  SRCS += src/oled/SSD1306_OLED_stub.cpp
+# read_prompt.cpp es un ejemplo independiente con su propio main(): no se enlaza
+# con la aplicación.
+SRCS := $(filter-out $(SRC_DIR)/read_prompt.cpp,$(SRCS))
+# El OLED real (acceso I2C por /dev/i2c-N) se compila siempre. El stub solo se
+# usa si se pide explícitamente la simulación y el archivo existe.
+ifneq ($(BCM2835_SIMULATION),)
+  ifneq ($(wildcard $(SRC_DIR)/oled/SSD1306_OLED_stub.cpp),)
+    SRCS := $(filter-out $(SRC_DIR)/oled/SSD1306_OLED.cpp,$(SRCS))
+    SRCS += $(SRC_DIR)/oled/SSD1306_OLED_stub.cpp
+  endif
 endif
 # Objetos equivalentes manteniendo la jerarquía dentro de obj/ (ej. obj/src/main.o)
 OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/$(SRC_DIR)/%.o,$(SRCS))
