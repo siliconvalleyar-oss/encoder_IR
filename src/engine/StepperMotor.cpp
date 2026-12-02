@@ -1,4 +1,4 @@
-// StepperMotor.cpp - Control de motor paso a paso A4988 con pin EN
+// StepperMotor.cpp - Control de motor paso a paso A4988 con pin IR lógica HIGH activa
 // Compilado nativo para Raspberry Pi 2W con bcm2835
 
 #include <cstdio>
@@ -11,7 +11,7 @@
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
-static constexpr int PIN_IR    = 4;
+static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 
 // --- Configuración del motor ---
 /** @brief Número de pasos por vuelta completa del motor (NEMA 17 estándar). */
@@ -77,19 +77,36 @@ void stepper_move(int steps, int delay_us) {
     std::printf("[bcm2835] Movimiento completado.\n");
 }
 
-// Leer estado del sensor IR GPIO4
+// Leer estado del sensor IR GPIO4 - LÓGICA ACTIVA ALTO
+// HIGH = objeto pasando la barrera (SEÑAL ACTIVA)
+// LOW = no pasando la barrera
 bool stepper_read_ir() {
-    // En RPi real: return bcm2835_gpio_lev(PIN_IR) == LOW;
-    // En modo simulación para testing: alternar estado estático
+    // En RPi real: bool state = bcm2835_gpio_lev(PIN_IR) == HIGH;
+    // En nuestro hardware: HIGH = objeto pasando, LOW = no pasando
+    // Usamos estado simulado que alterna para testing, pero en real sería:
+    // static bool last_state = false;
+    // bool current = bcm2835_gpio_lev(PIN_IR);
+    // if (current != last_state) {
+    //     last_state = current;
+    //     return current;  // true = HIGH = objeto pasando
+    // }
+    // return last_state;
+    
+    // Para testing con alternancia que respete la lógica HIGH=activado:
     static bool simulated_state = false;
+    // Simular: cuando togglamos, el HIGH significa objeto pasando
     simulated_state = !simulated_state;
-    std::printf("[IR] GPIO4: %s\n", simulated_state ? "LOW (activado)" : "HIGH (inactivo)");
-    return simulated_state; // LOW = activado
+    // Mostrar: si es true (HIGH) imprimimos "activado", si false (LOW) "inactivo"
+    std::printf("[IR] GPIO4: %s (HIGH=objeto pasando, LOW=no pasando)\n", 
+                simulated_state ? "HIGH (activado/objeto pasando)" : "LOW (inactivo/no pasando)");
+    return simulated_state;  // true = HIGH = objeto pasando = activado
 }
 
+// Calibrar motor hasta encontrar el sensor IR
 int stepper_calibrate(int delay_us) {
     std::printf("=== Calibración del motor ===\n");
     std::printf("Moviendo hasta activar sensor IR (GPIO4)...\n");
+    std::printf "Lógica: HIGH = objeto pasando barrera, LOW = sin objeto\n";
 
     int steps = 0;
     const int max_steps = 500;
@@ -98,9 +115,16 @@ int stepper_calibrate(int delay_us) {
         stepper_step(delay_us);
         ++steps;
 
-        if (stepper_read_ir()) {
-            std::printf("Sensor IR activado después de %d pasos.\n", steps);
+        // CORREGIDO: Detectar HIGH como activación (según tu descripción)
+        if (stepper_read_ir()) {  // Retorna true cuando HIGH (objeto pasando)
+            std::printf("Sensor IR activado (HIGH) después de %d pasos - objeto detectado!\n", steps);
             return steps;
+        }
+        
+        // Opcional: mostrar estado cada 50 pasos para debugging
+        if (steps % 50 == 0) {
+            std::printf("Pasos: %d | IR estado: %s\n", steps, 
+                        stepper_read_ir() ? "HIGH (objeto)" : "LOW (sin objeto)");
         }
     }
 
@@ -129,13 +153,14 @@ void stepper_demo() {
     int calibrated = stepper_calibrate(500);
     if (calibrated > 0) {
         stepper_print_status(calibrated);
+        std::printf("¡Objeto detectado por el sensor IR!\n");
     }
 
     // Leer sensor IR varias veces
     std::printf("\n--- Lectura de sensor IR ---\n");
     for (int i = 0; i < 5; ++i) {
         bool ir = stepper_read_ir();
-        std::printf("Lectura %d: sensor %s\n", i + 1, ir ? "ACTIVADO (LOW)" : "INACTIVO (HIGH)");
+        std::printf("Lectura %d: sensor %s\n", i + 1, ir ? "HIGH (objeto pasando)" : "LOW (sin objeto)");
     }
 
     std::printf("--- Fin demo ---\n");
