@@ -81,7 +81,6 @@ int Device_t::run(bool showVersion) {
     // Leer estado "simulado" del sensor IR y generar pasos
     static bool ir_state = false;
     static int steps = 0;
-    bool new_ir_state = false;
 
     // Alternar estado del sensor cada ciclo para simular detección
     static int toggle_counter = 0;

@@ -84,6 +84,12 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -O2
 # Librerías necesarias: matemáticas (usada por los gráficos del OLED).
 # Nota: el acceso I2C se realiza por /dev/i2c-N (ioctl), sin depender de bcm2835.
 LIBS := -lm
+# bcm2835 solo se enlaza cuando StepperMotor.cpp usa GPIO real: ARM nativo o cross.
+ifneq ($(filter arm%,$(shell uname -m)),)
+  LIBS += -lbcm2835
+else ifeq ($(ARCH),cross)
+  LIBS += -lbcm2835
+endif
 
 # --- Detección de arquitectura local para compilación cruzada automática ------
 # uname -m → aarch64 / armv7l / x86_64 / i686 / ...
