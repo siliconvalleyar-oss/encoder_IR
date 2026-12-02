@@ -33,6 +33,8 @@ static constexpr int STEPS_PER_REV = 200;
 #define LOW  0
 #endif
 
+// Funciones reales para RPi (bcm2835) u stubs para x86 simulador
+#ifndef BCM2835_ENABLED
 // --- Funciones stub para compilación en x86 ---
 // En Raspberry Pi real, estas funciones usarían bcm2835.h
 
@@ -53,6 +55,7 @@ void stepper_step(int delay_us) {
     std::printf("[STEP] Generando pulso HIGH -> LOW (delay=%dus).\n", delay_us);
     (void)delay_us;
 }
+#endif // BCM2835_ENABLED
 
 void stepper_move(int steps, int delay_us) {
     std::printf("[MOVE] Moviendo %d pasos con delay %dus por paso.\n", steps, delay_us);
