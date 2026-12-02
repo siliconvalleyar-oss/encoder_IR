@@ -37,7 +37,7 @@ BINARY    := $(BIN_DIR)/$(TARGET)
 SRCS := $(shell find $(SRC_DIR) -name '*.cpp')
 # En modo simulación, excluimos el OLED original y usamos el stub
 SRCS := $(filter-out src/oled/SSD1306_OLED.cpp,$(SRCS))
-ifeq ($(BCM2835_SIMULATION),1)
+ifeq (FALSE,1)
   SRCS += src/oled/SSD1306_OLED_stub.cpp
 endif
 # Objetos equivalentes manteniendo la jerarquía dentro de obj/ (ej. obj/src/main.o)
@@ -68,9 +68,9 @@ endif
 
 # --- Flags comunes ------------------------------------------------------------
 # -DVERSION para mostrar la versión en tiempo de compilación (macro).
-# -DBCM2835_SIMULATION: modo simulación para compilación en x86 (sin hardware RPi).
+# : modo simulación para compilación en x86 (sin hardware RPi).
 #   En Raspberry Pi real, este flag no se define y bcm2835 funciona nativamente.
-CPPFLAGS += -DVERSION="\"$(VERSION)\"" -DBCM2835_SIMULATION -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+CPPFLAGS += -DVERSION="\"$(VERSION)\""  -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
 
 # Estándar C++17 y advertencias. sin -Werror para no romper el build.
 CXXFLAGS += -std=c++17 -Wall -Wextra -O2
