@@ -61,32 +61,50 @@ int Device_t::run(bool showVersion) {
     std::printf("Leyendo sensor IR y contando pasos del motor.\n");
     std::printf("Presione Ctrl+C para detener.\n\n");
 
-    // Bucle simple de demo
-    for (int cycle = 0; cycle < 5; ++cycle) {
-        usleep(200000); // 200ms
+    // Inicializar motor paso a paso
+    static bool motor_initialized = false;
+    if (!motor_initialized) {
+        stepper_motor_init();
+        stepper_set_direction(true); // Sentido horario
+        motor_initialized = true;
+        std::printf("Motor inicializado.\n");
+    }
 
-        // Leer estado "simulado" del sensor IR
-        static bool ir_state = false;
-        ir_state = !ir_state; // toggle
+    // Pequeño delay para estabilidad
+    usleep(10000); // 10ms
 
-        if (ir_state) {
-            // Flanco de cambio detectado - contar paso estático
-            static int steps = 0;
-            ++steps;
+    // Leer estado "simulado" del sensor IR y generar pasos
+    static bool ir_state = false;
+    static int steps = 0;
+    bool new_ir_state = false;
 
-            std::printf("Sensor IR activado. Paso #%d\n", steps);
-            std::printf("Total pasos: %d\n", steps);
+    // Alternar estado del sensor cada ciclo para simular detección
+    static int toggle_counter = 0;
+    toggle_counter++;
+    if (toggle_counter >= 2) {
+        ir_state = !ir_state;
+        toggle_counter = 0;
+    }
 
-            // Mostrar en OLED si está disponible
-            if (oled_) {
-                oled_->setCursor(0, 0);
-                oled_->print("Pasos: ");
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%d", steps);
-                oled_->print(buf);
-                oled_->print(" / 200 v");
-                oled_->OLEDupdate();
-            }
+    if (ir_state) {
+        // Flanco de cambio detectado - contar y dar paso de motor
+        ++steps;
+
+        // Dar un paso del motor
+        stepper_step(1000); // 1000us = 1ms por paso
+
+        std::printf("Sensor IR activado. Paso #%d del motor\n", steps);
+        std::printf("Total pasos motor: %d\n", steps);
+
+        // Mostrar en OLED si está disponible
+        if (oled_) {
+            oled_->setCursor(0, 0);
+            oled_->print("Pasos: ");
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d", steps);
+            oled_->print(buf);
+            oled_->print(" / 200");
+            oled_->OLEDupdate();
         }
     }
 

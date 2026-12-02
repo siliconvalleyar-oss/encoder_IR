@@ -125,8 +125,8 @@ void stepper_demo() {
     std::printf("--- Fin demo ---\n");
 }
 
-// DESACTIVADO: descomentar para usar en modo real de RPi
-// #ifdef BCM2835_ENABLED
-// #include <bcm2835.h>
-// // Implementaciones reales usando bcm2835_gpio_* aquí
-// #endif
+// Habilitado: implementaciones reales para RPi con bcm2835
+#ifdef BCM2835_ENABLED
+#include <bcm2835.h>
+// Implementaciones reales usando bcm2835_gpio_* aquí
+#endif // BCM2835_ENABLED
