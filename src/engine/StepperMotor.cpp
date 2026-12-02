@@ -5,27 +5,105 @@
 #include <cstdlib>
 #include <unistd.h>
 #include <iostream>
+
+// --- Modo simulación x86 (sin hardware RPi) ---
+// Cuando se compila con -DBCM2835_SIMULATION (ej. en compilación cruzada x86),
+// estas funciones son stubs que no acceden al hardware pero permiten compilar.
+
+#ifdef BCM2835_SIMULATION
+
+// Valores por defecto para modo simulación
+static constexpr int PIN_STEP = 20;
+static constexpr int PIN_DIR   = 21;
+static constexpr int PIN_EN    = 26;
+static constexpr int PIN_IR    = 4;
+
+// Inicializar controlador (simulación: siempre exitoso)
+bool stepper_motor_init() {
+    std::printf("[sim] bcm2835_init simulado - hardware no disponible\n");
+    return true;
+}
+
+// Cerrar controlador (simulación)
+void stepper_motor_close() {
+    std::printf("[sim] bcm2835_close simulado\n");
+}
+
+// Establecer dirección del motor (simulación)
+void stepper_set_direction(bool dir) {
+    std::printf("[sim] Dirección: %s (simulación)\n", dir ? "HIGH" : "LOW");
+}
+
+// Generar pulso de paso (simulación - no hace nada visible)
+void stepper_step(int delay_us) {
+    // En simulación, solo registramos el pulso, no afecta hardware
+    (void)delay_us; // evitar warning de variable sin usar
+    std::printf("[sim] Paso de motor (delay=%dus simulado)\n", delay_us);
+}
+
+// Mover pasos (simulación)
+void stepper_move(int steps, int delay_us) {
+    std::printf("[sim] Moviendo %d pasos con delay %dus por paso (simulación)\n", steps, delay_us);
+    for (int i = 0; i < std::abs(steps); ++i) {
+        stepper_step(delay_us);
+    }
+    std::printf("[sim] Movimiento completado (simulación)\n");
+}
+
+// Leer estado sensor IR (simulación: alterna entre HIGH y LOW estático)
+bool stepper_read_ir() {
+    // En simulación estática, retorna LOW (no hay objeto)
+    // Podría alternar si se desea, pero mantén simple para debugging
+    static bool ir_state = false;
+    ir_state = !ir_state; // toggle cada llamada para simulación
+    return ir_state;
+}
+
+// Calibrar motor (simulación)
+int stepper_calibrate(int delay_us) {
+    std::printf("=== Calibración del motor (simulación) ===\n");
+    std::printf("Moviendo hasta activar sensor IR (GPIO4) - simulación...\n");
+    int steps = 0;
+    const int max_steps = 500;
+    while (steps < max_steps) {
+        stepper_step(delay_us);
+        ++steps;
+        if (stepper_read_ir()) {
+            std::printf("Sensor IR activado (HIGH) después de %d pasos - objeto detectado! (simulación)\n", steps);
+            return steps;
+        }
+    }
+    std::printf("Advertencia: No se activó el sensor IR después de %d pasos (simulación).\n", max_steps);
+    return -1;
+}
+
+void stepper_print_status(int steps) {
+    std::printf("Pasos dados: %d | Vueltas aproximadas: %.2f (simulación)\n",
+                steps, static_cast<double>(steps) / 200);
+}
+
+void stepper_demo() {
+    std::printf("\n--- Demo del motor paso a paso (simulación) ---\n");
+    std::printf("Nota: Sin hardware real, motor no gira.\n");
+    std::printf("Lógica: HIGH = objeto pasando, LOW = sin objeto\n");
+    std::printf("--- Fin demo ---\n");
+}
+
+// Inicializar bcm2835 wrapper (simulación)
+void init_bcm2835_wrapper() {
+    std::printf("bcm2835 wrapper simulado - hardware no disponible en esta plataforma\n");
+}
+
+#else
+
+// --- Implementaciones reales para RPi con bcm2835 ---
+
 #include <bcm2835.h>
 
-// --- Definiciones de pines (constants for Raspberry Pi GPIO) ---
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
 static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
-
-// --- Configuración del motor ---
-/** @brief Número de pasos por vuelta completa del motor (NEMA 17 estándar). */
-static constexpr int STEPS_PER_REV = 200;
-
-// Estados lógicos
-#ifndef HIGH
-#define HIGH 1
-#endif
-#ifndef LOW
-#define LOW  0
-#endif
-
-// --- Implementaciones reales para RPi con bcm2835 ---
 
 // Inicializar el controlador bcm2835
 bool stepper_motor_init() {
@@ -100,7 +178,7 @@ int stepper_calibrate(int delay_us) {
         stepper_step(delay_us);
         ++steps;
 
-        // CORREGIDO: Detectar HIGH como activación (según tu descripción)
+        // Detectar HIGH como activación (según tu descripción)
         if (stepper_read_ir()) {  // Retorna true cuando HIGH (objeto pasando)
             std::printf("Sensor IR activado (HIGH) después de %d pasos - objeto detectado!\n", steps);
             return steps;
@@ -159,3 +237,5 @@ void init_bcm2835_wrapper() {
         std::printf("bcm2835 initialized OK\n");
     }
 }
+
+#endif // BCM2835_SIMULATION

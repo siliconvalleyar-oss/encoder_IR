@@ -76,7 +76,7 @@ endif
 # -DVERSION para mostrar la versión en tiempo de compilación (macro).
 # : modo simulación para compilación en x86 (sin hardware RPi).
 #   En Raspberry Pi real, este flag no se define y bcm2835 funciona nativamente.
-CPPFLAGS += -DVERSION="\"$(VERSION)\"" -DBCM2835_ENABLED -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+CPPFLAGS += -DVERSION="\"$(VERSION)\"" -DBCM2835_ENABLED -DBCM2835_SIMULATION -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
 
 # Estándar C++17 y advertencias. sin -Werror para no romper el build.
 CXXFLAGS += -std=c++17 -Wall -Wextra -O2
