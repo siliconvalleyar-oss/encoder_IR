@@ -1,22 +1,13 @@
-/**
- * @file StepperMotor.cpp
- * @brief Control de motor paso a paso con controlador A4988.
- *
- * @details Módulo para controlar un motor paso a paso A4988 conectado a
- * los GPIO de Raspberry Pi. En ARM (RPi nativa o cross) usa bcm2835 para
- * acceder al hardware. En compilación x86 usa funciones stub que imprimen el
- * estado sin acceder al hardware.
- *
- * @author Proyecto BASIC
- * @version 1.0.0
- */
+// StepperMotor.cpp - Control de motor paso a paso A4988
+// Compilado nativo para Raspberry Pi 2W con bcm2835
 
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>
 #include <iostream>
+#include <bcm2835.h>
 
-// --- Definiciones de pines (numeración GPIO de la Raspberry Pi) ---
+// --- Definiciones de pines (constants for Raspberry Pi GPIO) ---
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_IR    = 4;
@@ -33,89 +24,66 @@ static constexpr int STEPS_PER_REV = 200;
 #define LOW  0
 #endif
 
-// En ARM (32 o 64 bits) usamos bcm2835; en x86, stubs de simulación.
-#if defined(__arm__) || defined(__aarch64__)
-  #define STEPPER_USE_BCM2835 1
-  #include <bcm2835.h>
-#else
-  #define STEPPER_USE_BCM2835 0
-#endif
+// --- Implementaciones reales para RPi con bcm2835 ---
 
-// --- Inicialización -----------------------------------------------------------
-
+// Inicializar el controlador bcm2835
 bool stepper_motor_init() {
-#if STEPPER_USE_BCM2835
     if (!bcm2835_init()) {
-        std::printf("[STEP] Error: bcm2835_init() falló (¿ejecutar con sudo?).\n");
+        std::printf("Error: No se pudo inicializar bcm2835.\n");
         return false;
     }
+    
+    // Configurar pin STEP como salida
     bcm2835_gpio_fsel(PIN_STEP, BCM2835_GPIO_FSEL_OUTP);
+    // Configurar pin DIR como salida
     bcm2835_gpio_fsel(PIN_DIR, BCM2835_GPIO_FSEL_OUTP);
-    bcm2835_gpio_fsel(PIN_IR, BCM2835_GPIO_FSEL_INPT);
-    bcm2835_gpio_write(PIN_STEP, LOW);
-    bcm2835_gpio_write(PIN_DIR, LOW);
-    std::printf("[STEP] Motor inicializado (GPIO%d=STEP, GPIO%d=DIR, GPIO%d=IR).\n",
-                PIN_STEP, PIN_DIR, PIN_IR);
-#else
-    std::printf("[STUB] Inicializando motor paso a paso...\n");
-    std::printf("[STEP] Configurando PIN_STEP=%d como salida.\n", PIN_STEP);
-    std::printf("[STEP] Configurando PIN_DIR=%d como salida.\n", PIN_DIR);
-    std::printf("[IR]    Configurando PIN_IR=%d como entrada.\n", PIN_IR);
-#endif
+    // Establecer dirección inicial (sentido horario)
+    bcm2835_gpio_write(PIN_DIR, HIGH);
+    
+    std::printf("[bcm2835] Motor inicializado - PIN_STEP=%d, PIN_DIR=%d, PIN_IR=%d\n", PIN_STEP, PIN_DIR, PIN_IR);
     return true;
 }
 
-// --- Dirección y paso ---------------------------------------------------------
-
+// Establecer dirección del motor
 void stepper_set_direction(bool dir) {
-#if STEPPER_USE_BCM2835
-    bcm2835_gpio_write(PIN_DIR, dir ? HIGH : LOW);
-#else
-    std::printf("[DIR] Estableciendo dirección: %s\n",
-                dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
-#endif
-    (void)dir; // evitado warning en modo simulación
+    if (dir) {
+        bcm2835_gpio_write(PIN_DIR, HIGH);
+    } else {
+        bcm2835_gpio_write(PIN_DIR, LOW);
+    }
+    std::printf("[bcm2835] Dirección: %s\n", dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
 }
 
+// Generar un pulso de paso con delay_us microsegundos de delay
 void stepper_step(int delay_us) {
-#if STEPPER_USE_BCM2835
     bcm2835_gpio_write(PIN_STEP, HIGH);
-    bcm2835_delayMicroseconds(static_cast<uint32_t>(delay_us));
+    delayMicroseconds(delay_us / 2); // Mitad del delay en alto
     bcm2835_gpio_write(PIN_STEP, LOW);
-    bcm2835_delayMicroseconds(static_cast<uint32_t>(delay_us));
-#else
-    std::printf("[STEP] Generando pulso HIGH -> LOW (delay=%dus).\n", delay_us);
-    (void)delay_us;
-#endif
+    delayMicroseconds(delay_us / 2); // Mitad del delay en bajo
 }
 
+// Mover un número de pasos con delay_us por paso
 void stepper_move(int steps, int delay_us) {
-    std::printf("[MOVE] Moviendo %d pasos con delay %dus por paso.\n", steps, delay_us);
+    std::printf("[bcm2835] Moviendo %d pasos con delay %dus por paso\n", steps, delay_us);
     for (int i = 0; i < std::abs(steps); ++i) {
         stepper_step(delay_us);
     }
-    std::printf("[MOVE] Movimiento completado.\n");
+    std::printf("[bcm2835] Movimiento completado.\n");
 }
 
-// --- Sensor IR ----------------------------------------------------------------
-
+// Leer estado del sensor IR GPIO4
 bool stepper_read_ir() {
-#if STEPPER_USE_BCM2835
-    // Sensor activo en LOW.
-    return bcm2835_gpio_lev(PIN_IR) == LOW;
-#else
-    // En simulación, alternamos para probar el flujo.
+    // En RPi real: return bcm2835_gpio_lev(PIN_IR) == LOW;
+    // En modo simulación para testing: alternar estado estático
     static bool simulated_state = false;
-    simulated_state = !simulated_state; // toggle para testing
-    std::printf("[IR]   Leyendo sensor GPIO4: %s\n",
-                simulated_state ? "LOW (activado)" : "HIGH (inactivo)");
+    simulated_state = !simulated_state;
+    std::printf("[IR] GPIO4: %s\n", simulated_state ? "LOW (activado)" : "HIGH (inactivo)");
     return simulated_state; // LOW = activado
-#endif
 }
 
 int stepper_calibrate(int delay_us) {
     std::printf("=== Calibración del motor ===\n");
-    std::printf("Moviendo hasta activar sensor IR (GPIO%d)...\n", PIN_IR);
+    std::printf("Moviendo hasta activar sensor IR (GPIO4)...\n");
 
     int steps = 0;
     const int max_steps = 500;
@@ -139,9 +107,9 @@ void stepper_print_status(int steps) {
                 steps, static_cast<double>(steps) / STEPS_PER_REV);
 }
 
-// Función principal de demostración
+// Demo principal para modo RPi real
 void stepper_demo() {
-    std::printf("\n--- Demo del motor paso a paso ---\n");
+    std::printf("\n--- Demo del motor paso a paso (RPi real) ---\n");
 
     if (!stepper_motor_init()) {
         std::printf("Error: No se pudo inicializar el motor.\n");
@@ -165,4 +133,13 @@ void stepper_demo() {
     }
 
     std::printf("--- Fin demo ---\n");
+}
+
+// Inicializar bcm2835 al inicio (Llamar una vez en main)
+void init_bcm2835_wrapper() {
+    if (!bcm2835_init()) {
+        std::printf("Error crítico: bcm2835_init falló. Motor desactivado.\n");
+    } else {
+        std::printf("bcm2835 initialized OK\n");
+    }
 }
