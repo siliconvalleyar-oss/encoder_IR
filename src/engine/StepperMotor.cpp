@@ -43,6 +43,8 @@ bool stepper_motor_init() {
     bcm2835_gpio_fsel(PIN_STEP, BCM2835_GPIO_FSEL_OUTP);
     // Configurar pin DIR como salida
     bcm2835_gpio_fsel(PIN_DIR, BCM2835_GPIO_FSEL_OUTP);
+    // Configurar pin IR como entrada
+    bcm2835_gpio_fsel(PIN_IR, BCM2835_GPIO_FSEL_INPT);
     // Establecer dirección inicial (sentido horario)
     bcm2835_gpio_write(PIN_DIR, HIGH);
     
@@ -81,32 +83,15 @@ void stepper_move(int steps, int delay_us) {
 // HIGH = objeto pasando la barrera (SEÑAL ACTIVA)
 // LOW = no pasando la barrera
 bool stepper_read_ir() {
-    // En RPi real: bool state = bcm2835_gpio_lev(PIN_IR) == HIGH;
-    // En nuestro hardware: HIGH = objeto pasando, LOW = no pasando
-    // Usamos estado simulado que alterna para testing, pero en real sería:
-    // static bool last_state = false;
-    // bool current = bcm2835_gpio_lev(PIN_IR);
-    // if (current != last_state) {
-    //     last_state = current;
-    //     return current;  // true = HIGH = objeto pasando
-    // }
-    // return last_state;
-    
-    // Para testing con alternancia que respete la lógica HIGH=activado:
-    static bool simulated_state = false;
-    // Simular: cuando togglamos, el HIGH significa objeto pasando
-    simulated_state = !simulated_state;
-    // Mostrar: si es true (HIGH) imprimimos "activado", si false (LOW) "inactivo"
-    std::printf("[IR] GPIO4: %s (HIGH=objeto pasando, LOW=no pasando)\n", 
-                simulated_state ? "HIGH (activado/objeto pasando)" : "LOW (inactivo/no pasando)");
-    return simulated_state;  // true = HIGH = objeto pasando = activado
+    // Sensor activo en HIGH: HIGH = objeto pasando la barrera.
+    return bcm2835_gpio_lev(PIN_IR) == HIGH;
 }
 
 // Calibrar motor hasta encontrar el sensor IR
 int stepper_calibrate(int delay_us) {
     std::printf("=== Calibración del motor ===\n");
     std::printf("Moviendo hasta activar sensor IR (GPIO4)...\n");
-    std::printf "Lógica: HIGH = objeto pasando barrera, LOW = sin objeto\n";
+    std::printf("Lógica: HIGH = objeto pasando barrera, LOW = sin objeto\n");
 
     int steps = 0;
     const int max_steps = 500;
