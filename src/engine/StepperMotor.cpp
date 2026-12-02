@@ -1,4 +1,4 @@
-// StepperMotor.cpp - Control de motor paso a paso A4988
+// StepperMotor.cpp - Control de motor paso a paso A4988 con pin EN
 // Compilado nativo para Raspberry Pi 2W con bcm2835
 
 #include <cstdio>
@@ -10,6 +10,7 @@
 // --- Definiciones de pines (constants for Raspberry Pi GPIO) ---
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
+static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
 static constexpr int PIN_IR    = 4;
 
 // --- Configuración del motor ---
@@ -33,6 +34,11 @@ bool stepper_motor_init() {
         return false;
     }
     
+    // Configurar pin EN (Enable) como salida y poner LOW para activar driver
+    bcm2835_gpio_fsel(PIN_EN, BCM2835_GPIO_FSEL_OUTP);
+    bcm2835_gpio_write(PIN_EN, LOW);  // LOW = Enable motor activo
+    std::printf("[bcm2835] Enable pin PIN_EN=%d puesto LOW (motor activado)\n", PIN_EN);
+    
     // Configurar pin STEP como salida
     bcm2835_gpio_fsel(PIN_STEP, BCM2835_GPIO_FSEL_OUTP);
     // Configurar pin DIR como salida
@@ -40,7 +46,7 @@ bool stepper_motor_init() {
     // Establecer dirección inicial (sentido horario)
     bcm2835_gpio_write(PIN_DIR, HIGH);
     
-    std::printf("[bcm2835] Motor inicializado - PIN_STEP=%d, PIN_DIR=%d, PIN_IR=%d\n", PIN_STEP, PIN_DIR, PIN_IR);
+    std::printf("[bcm2835] Motor inicializado - PIN_STEP=%d, PIN_DIR=%d, PIN_EN=%d, PIN_IR=%d\n", PIN_STEP, PIN_DIR, PIN_EN, PIN_IR);
     return true;
 }
 
