@@ -19,6 +19,11 @@
 
 #include <unistd.h>
 
+// Declaraciones de funciones del motor paso a paso (definidas en StepperMotor.cpp)
+extern bool stepper_motor_init();
+extern void stepper_set_direction(bool dir);
+extern void stepper_step(int delay_us);
+
 namespace Device {
 
 // --- Constructor ---
