@@ -174,7 +174,15 @@ void SSD1306::drawPixel(int16_t x, int16_t y, uint8_t color) {
 }
 
 void SSD1306::OLEDupdate(void) {
+    OLEDupdateRange(0, static_cast<uint8_t>(_OLED_PAGE_NUM - 1));
+}
+
+void SSD1306::OLEDupdateRange(uint8_t page_start, uint8_t page_end) {
     if ((_I2C_fd < 0) || (buffer == nullptr)) {
+        return;
+    }
+    if (page_start > page_end ||
+        page_end >= static_cast<uint8_t>(_OLED_PAGE_NUM)) {
         return;
     }
 
@@ -182,14 +190,19 @@ void SSD1306::OLEDupdate(void) {
     SSD1306_command(0x00);
     SSD1306_command(static_cast<uint8_t>(_OLED_WIDTH - 1));
     SSD1306_command(SSD1306_SET_PAGE_ADDR);
-    SSD1306_command(0x00);
-    SSD1306_command(static_cast<uint8_t>(_OLED_PAGE_NUM - 1));
+    SSD1306_command(page_start);
+    SSD1306_command(page_end);
 
-    const size_t count = static_cast<size_t>(_OLED_WIDTH) *
-                         static_cast<size_t>(_OLED_PAGE_NUM);
-    for (size_t i = 0; i < count; ++i) {
-        SSD1306_data(buffer[i]);
-    }
+    const size_t offset = static_cast<size_t>(page_start) *
+                          static_cast<size_t>(_OLED_WIDTH);
+    const size_t count = static_cast<size_t>(page_end - page_start + 1) *
+                         static_cast<size_t>(_OLED_WIDTH);
+
+    // Un solo flujo de datos en lugar de una escritura I2C por byte: el volcado
+    // del framebuffer pasa de ~70 ms a pocos milisegundos, así el motor no se
+    // detiene en cada refresco de la pantalla.
+    SSD1306LinuxI2C::i2c_write_block(_I2C_fd, SSD1306_DATA_CONTINUE,
+                                     buffer + offset, count);
 }
 
 void SSD1306::OLEDBuffer(int16_t x, int16_t y, uint8_t w, uint8_t h,

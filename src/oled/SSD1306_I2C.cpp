@@ -54,6 +54,29 @@ bool i2c_write_byte(int fd, uint8_t value, uint8_t cmd) {
     return false;      // NACK o error de escritura
 }
 
+bool i2c_write_block(int fd, uint8_t control, const uint8_t* data, size_t len) {
+    if (fd < 0 || (data == nullptr && len > 0)) {
+        return false;
+    }
+
+    // 128 bytes de datos por transferencia: suficiente para amortizar el
+    // protocolo I2C y dentro de los límites habituales del adaptador.
+    constexpr size_t CHUNK = 128;
+    uint8_t buf[1 + CHUNK];
+
+    while (len > 0) {
+        const size_t n = (len > CHUNK) ? CHUNK : len;
+        buf[0] = control;
+        memcpy(buf + 1, data, n);
+        if (write(fd, buf, n + 1) != static_cast<ssize_t>(n + 1)) {
+            return false;   // NACK o error de escritura
+        }
+        data += n;
+        len -= n;
+    }
+    return true;
+}
+
 void i2c_close(int fd) {
     if (fd >= 0) {
         close(fd);

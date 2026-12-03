@@ -118,6 +118,16 @@ public:
     int runLimits();
 
     /**
+     * @brief Ejecuta el motor en giro continuo con reversa en cada flanco del sensor IR.
+     * @details El motor da un paso a la vez, sin pausas entre pasos. Cada flanco de
+     * subida del sensor IR (LOW -> HIGH) invierte la dirección; mientras la señal
+     * siga activa el sentido no cambia, así el eje no oscila. El bucle continúa hasta
+     * recibir SIGINT/SIGTERM (Ctrl+C).
+     * @return Código de salida (0 = éxito).
+     */
+    int runContinuous();
+
+    /**
      * @brief Enciende todos los píxeles de la pantalla (vacía en blanco).
      * @details Útil para validar visualmente que el display muestra contenido
      * (patrón inconfundible de pantalla completa). Mantiene la imagen visible
@@ -154,7 +164,7 @@ private:
     int step_delay_us_ = 400;
 
     /** @brief Pasos entre cada refresco de la OLED. */
-    int display_every_ = 200;
+    int display_every_ = 600;
 
     /** @brief Retardo de la aproximación fina de calibración, en microsegundos. */
     int slow_delay_us_ = 1500;

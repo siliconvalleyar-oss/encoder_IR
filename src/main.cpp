@@ -46,10 +46,11 @@ int main(int argc, char* argv[]) {
     bool showVersion = false;
     bool fillMode = false;
     bool limitsMode = false;
+    bool continuousMode = false;
     int stepDelayUs = 400;
     int slowDelayUs = 1500;
     int startDelayUs = 2000;
-    int displayEvery = 200;
+    int displayEvery = 600;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
             showVersion = true;
@@ -57,6 +58,8 @@ int main(int argc, char* argv[]) {
             fillMode = true;
         } else if (std::strcmp(argv[i], "--limits") == 0) {
             limitsMode = true;
+        } else if (std::strcmp(argv[i], "--continuous") == 0) {
+            continuousMode = true;
         } else if (std::strcmp(argv[i], "--step-delay") == 0 && i + 1 < argc) {
             stepDelayUs = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--slow-delay") == 0 && i + 1 < argc) {
@@ -83,6 +86,10 @@ int main(int argc, char* argv[]) {
     // run() se encarga de: OLEDbegin() -> dibujar -> cerrar (acceso I2C vía /dev/i2c).
     if (fillMode) {
         return device->fillWhite();
+    }
+
+    if (continuousMode) {
+        return device->runContinuous();
     }
 
     return device->run(showVersion);

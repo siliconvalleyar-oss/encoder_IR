@@ -12,6 +12,9 @@
 
 #include "Device_t.hpp"
 
+#include <fstream>
+#include <nlohmann/json.hpp>
+
 // Versión por defecto en caso de que el Makefile no la defina.
 #ifndef VERSION
 #define VERSION "dev"
@@ -148,8 +151,9 @@ int Device_t::run(bool showVersion) {
     // vez por paso, así que la bandera debe cubrir al menos un paso frente al
     // sensor (con 200 pasos/vuelta, 1,8 grados) para no perder flancos.
     const int STEP_DELAY_US = step_delay_us_;
-    // Cada refresco de la OLED envía 1024 bytes por I2C y bloquea el bucle
-    // ~25 ms, así que conviene espaciarlo para no frenar el motor.
+    // Cada refresco vuelca solo las dos páginas de las líneas de texto (~6 ms
+    // por I2C con escritura en bloque), así que se espacia con pasos fijos para
+    // que el giro sea continuo y la pausa entre refrescos siempre la misma.
     const int DISPLAY_EVERY = display_every_;
     // Desfase mínimo admitido entre vueltas; luego se usa el 1 % del conteo
     // de referencia, porque el muestreo del sensor varía unos pasos.
@@ -167,6 +171,7 @@ int Device_t::run(bool showVersion) {
     int steps = 0;           // pasos desde el último sensor
     int revolutions = 0;     // vueltas detectadas
     int display_counter = 0;
+    bool first_refresh = true; // el primer volcado limpia páginas de otra pantalla
     int ref_rev_steps = 0;   // pasos de la primera vuelta completa
     int rev_tolerance = REV_STEPS_MIN_TOLERANCE;
     int rev_mismatch = 0;    // vueltas cuyo conteo se sale de la tolerancia
@@ -199,7 +204,6 @@ int Device_t::run(bool showVersion) {
             }
             std::printf("Vuelta %d completada: %d pasos\n", revolutions, steps);
             steps = 0;
-            display_counter = DISPLAY_EVERY; // forzar refresco inmediato
         }
         last_ir = ir;
 
@@ -213,13 +217,17 @@ int Device_t::run(bool showVersion) {
                 oled_->setCursor(0, 0);
                 oled_->print("Pasos: ");
                 oled_->print(steps);
-                oled_->setCursor(0, 12);
-                oled_->print("Vueltas: ");
+                oled_->setCursor(0, 8);
+                oled_->print("V: ");
                 oled_->print(revolutions);
-                oled_->setCursor(0, 24);
-                oled_->print("IR: ");
+                oled_->print("  IR: ");
                 oled_->print(ir ? "HIGH" : "LOW");
-                oled_->OLEDupdate();
+                if (first_refresh) {
+                    oled_->OLEDupdate();
+                    first_refresh = false;
+                } else {
+                    oled_->OLEDupdateRange(0, 1);
+                }
             }
         }
     }
@@ -241,6 +249,66 @@ int Device_t::run(bool showVersion) {
             std::printf("Posible pérdida de flancos: aumente --step-delay.\n");
         }
     }
+    return 0;
+}
+
+// --- Método runContinuous: giro continuo con reversa en cada flanco del sensor IR ---
+// El motor da un paso a la vez, sin pausas entre pasos. El sensor solo invierte
+// el sentido en su flanco de subida: si se invirtiera mientras la señal sigue
+// activa (como antes), el eje oscilaría en el sitio en vez de girar.
+int Device_t::runContinuous() {
+    printVersion();
+
+    if (!stepper_motor_init()) {
+        std::printf("Error: no se pudo inicializar el motor paso a paso.\n");
+        return 1;
+    }
+
+    std::signal(SIGINT, requestStop);
+    std::signal(SIGTERM, requestStop);
+    g_stop = 0;
+
+    // Misma rampa que run(): se arranca algo más lento y se llega al régimen.
+    constexpr int RAMP_DELTA_US = 25;
+    const int STEP_DELAY_US = step_delay_us_;
+    const int START_DELAY_US = (start_delay_us_ > STEP_DELAY_US)
+                                   ? start_delay_us_
+                                   : STEP_DELAY_US;
+    int step_delay = START_DELAY_US;
+
+    std::printf("Giro continuo a %d us/paso.", STEP_DELAY_US);
+    std::printf(" Cada flanco del sensor IR invierte el sentido.\n");
+    std::printf("Presione Ctrl+C para detener.\n\n");
+
+    bool dir = true;
+    stepper_set_direction(dir);
+    bool last_ir = stepper_read_ir(); // arranca con el estado actual del sensor
+    int reversals = 0;
+
+    while (!g_stop) {
+        stepper_step(step_delay);
+        if (step_delay > STEP_DELAY_US) {
+            step_delay -= RAMP_DELTA_US;
+            if (step_delay < STEP_DELAY_US) step_delay = STEP_DELAY_US;
+        }
+
+        const bool ir = stepper_read_ir();
+        if (ir && !last_ir) {
+            dir = !dir;
+            stepper_set_direction(dir);
+            ++reversals;
+            std::printf("Reversa %d (flanco del sensor IR)\n", reversals);
+        }
+        last_ir = ir;
+    }
+
+    // Frenado: se alarga el retardo hasta el de arranque, sin cambiar de sentido.
+    while (step_delay < START_DELAY_US) {
+        step_delay += RAMP_DELTA_US;
+        if (step_delay > START_DELAY_US) step_delay = START_DELAY_US;
+        stepper_step(step_delay);
+    }
+    std::printf("Motor detenido tras %d reversa(s).\n", reversals);
     return 0;
 }
 
@@ -275,6 +343,18 @@ int Device_t::runLimits() {
 
     std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",
                 limits.first, limits.second);
+
+    // Guardar límites a archivo JSON
+    nlohmann::json j;
+    j["limite_1"] = limits.first;
+    j["limite_2"] = limits.second;
+    j["version"] = VERSION;
+
+    std::ofstream o("limits.json");
+    o << j.dump(4) << std::endl;
+    o.close();
+
+    std::printf("Guardado config a: limits.json\n");
 
     // Deja visible el resultado de la calibración.
     if (oled_ && hwReady_) {

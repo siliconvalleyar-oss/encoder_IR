@@ -1,6 +1,7 @@
 // StepperMotor.cpp - Control de motor paso a paso A4988 con pin IR lógica HIGH activa
 // Compilado nativo para Raspberry Pi 2W con bcm2835
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -164,8 +165,12 @@ static constexpr int STEPS_PER_REV = 200;
 // Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
 // para no perder pasos al arrancar desde parado.
 static constexpr int LIMIT_RAMP_DELTA_US = 25;
-// Cada cuántos pasos se informa del avance (evita saturar el bus I2C).
-static constexpr int LIMIT_STATUS_EVERY = 500;
+// Ancho del pulso STEP (el A4988 pide >= 1 us; 2 us deja margen).
+static constexpr int STEP_PULSE_US = 2;
+// Separación mínima entre avisos de estado. Cada aviso refresca la OLED por
+// I2C (~25 ms de parada), así que se limita por tiempo y no por pasos: con un
+// aviso cada 500 pasos, a 400 us/paso tocaba uno cada 200 ms y cortaba el giro.
+static constexpr int LIMIT_STATUS_INTERVAL_MS = 500;
 
 // Inicializar el controlador bcm2835
 bool stepper_motor_init() {
@@ -200,12 +205,17 @@ void stepper_set_direction(bool dir) {
     std::printf("[bcm2835] Dirección: %s\n", dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
 }
 
-// Generar un pulso de paso con delay_us microsegundos de delay
+// Generar un pulso de paso: un pulso corto y fijo en alto y el resto del
+// período en bajo (mismo criterio que el demo de referencia de la Pololu). Así
+// cada paso ocupa exactamente delay_us y el eje avanza de a un paso, sin la
+// pausa de mantener STEP en alto media vuelta.
 void stepper_step(int delay_us) {
     bcm2835_gpio_write(PIN_STEP, HIGH);
-    delayMicroseconds(delay_us / 2); // Mitad del delay en alto
+    delayMicroseconds(STEP_PULSE_US);
     bcm2835_gpio_write(PIN_STEP, LOW);
-    delayMicroseconds(delay_us / 2); // Mitad del delay en bajo
+    if (delay_us > STEP_PULSE_US) {
+        delayMicroseconds(delay_us - STEP_PULSE_US);
+    }
 }
 
 // Mover un número de pasos con delay_us por paso
@@ -278,9 +288,33 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
     std::printf("Avance rápido: %d us/paso | Calibración fina: %d us/paso\n",
                 fast_delay, slow_delay);
 
+    // Avisos de estado limitados por tiempo: el movimiento no se corta a
+    // intervalos fijos de pasos y la OLED se refresca a cadencia constante.
+    auto last_status = std::chrono::steady_clock::now();
+    auto notify = [&](const char* phase, int steps, int limit1, int limit2) {
+        if (!status) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_status <
+            std::chrono::milliseconds(LIMIT_STATUS_INTERVAL_MS)) {
+            return;
+        }
+        last_status = now;
+        status(phase, steps, limit1, limit2);
+    };
+    // Cambio de fase: se informa siempre, sin esperar el intervalo.
+    auto notify_now = [&](const char* phase, int steps, int limit1, int limit2) {
+        if (!status) {
+            return;
+        }
+        last_status = std::chrono::steady_clock::now();
+        status(phase, steps, limit1, limit2);
+    };
+
     // Fase 1: avance rápido con rampa de arranque hasta el primer tope.
     stepper_set_direction(true);
-    if (status) status("Avance", 0, 0, 0);
+    notify_now("Avance", 0, 0, 0);
     int steps_to_limit1 = 0;
     bool found1 = false;
     int delay = start_delay;
@@ -296,9 +330,7 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
             found1 = true;
             break;
         }
-        if (status && (steps_to_limit1 % LIMIT_STATUS_EVERY) == 0) {
-            status("Avance", steps_to_limit1, 0, 0);
-        }
+        notify("Avance", steps_to_limit1, 0, 0);
     }
     if (!found1) {
         std::printf("No se encontró el límite 1 en %d pasos; motor detenido.\n",
@@ -306,13 +338,13 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
         return std::make_pair(0, 0);
     }
     std::printf("Límite 1 detectado a %d pasos (rápido).\n", steps_to_limit1);
-    if (status) status("Avance", steps_to_limit1, steps_to_limit1, 0);
+    notify_now("Avance", steps_to_limit1, steps_to_limit1, 0);
 
     // Fase 2: invertir el sentido y buscar el tope contrario. Primero hay que
     // salir del tope actual (IR -> LOW) para no confundirlo con el de enfrente.
     // También arranca con rampa desde parado tras la inversión.
     stepper_set_direction(false);
-    if (status) status("Inverso", 0, steps_to_limit1, 0);
+    notify_now("Inverso", 0, steps_to_limit1, 0);
     int steps_to_limit2 = 0;
     bool released = false;
     bool found2 = false;
@@ -331,8 +363,8 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
             found2 = true;
             break;
         }
-        if (status && released && (steps_to_limit2 % LIMIT_STATUS_EVERY) == 0) {
-            status("Inverso", steps_to_limit2, steps_to_limit1, 0);
+        if (released) {
+            notify("Inverso", steps_to_limit2, steps_to_limit1, 0);
         }
     }
     if (!found2) {
@@ -342,14 +374,16 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
     }
     std::printf("Límite 2 detectado a %d pasos del punto de inversión (rápido).\n",
                 steps_to_limit2);
+    notify_now("Inverso", steps_to_limit2, steps_to_limit1, steps_to_limit2);
 
     // Fase 3: retroceso lento para salir del tope antes de la aproximación fina.
     stepper_set_direction(true);
-    if (status) status("Aprox.", 0, steps_to_limit1, steps_to_limit2);
+    notify_now("Aprox.", 0, steps_to_limit1, steps_to_limit2);
     int backoff_steps = 0;
     while (backoff_steps < max_steps_search && stepper_read_ir()) {
         stepper_step(slow_delay);
         ++backoff_steps;
+        notify("Aprox.", backoff_steps, steps_to_limit1, steps_to_limit2);
     }
 
     // Fase 4: aproximación lenta hasta el borde del sensor (calibración).
@@ -358,11 +392,12 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
     while (calibration_steps < max_steps_search && !stepper_read_ir()) {
         stepper_step(slow_delay);
         ++calibration_steps;
+        notify("Aprox.", calibration_steps, steps_to_limit1, steps_to_limit2);
     }
     std::printf("Calibrado: retroceso de %d pasos y aproximación fina de %d pasos.\n",
                 backoff_steps, calibration_steps);
-    if (status) status("Calibrado", calibration_steps, steps_to_limit1,
-                       steps_to_limit2);
+    notify_now("Calibrado", calibration_steps, steps_to_limit1,
+               steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
     return std::make_pair(steps_to_limit1, steps_to_limit2);
