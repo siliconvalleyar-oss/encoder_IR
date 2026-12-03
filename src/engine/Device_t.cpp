@@ -151,8 +151,9 @@ int Device_t::run(bool showVersion) {
     // Cada refresco de la OLED envía 1024 bytes por I2C y bloquea el bucle
     // ~25 ms, así que conviene espaciarlo para no frenar el motor.
     const int DISPLAY_EVERY = display_every_;
-    // Desfase admitido entre vueltas por el muestreo (un paso arriba o abajo).
-    constexpr int REV_STEPS_TOLERANCE = 1;
+    // Desfase mínimo admitido entre vueltas; luego se usa el 1 % del conteo
+    // de referencia, porque el muestreo del sensor varía unos pasos.
+    constexpr int REV_STEPS_MIN_TOLERANCE = 1;
     // Rampa de arranque y frenado: se sale de parado más despacio y se acelera
     // hasta el régimen; al detener se frena igual para no perder pasos.
     constexpr int RAMP_DELTA_US = 25;
@@ -167,6 +168,7 @@ int Device_t::run(bool showVersion) {
     int revolutions = 0;     // vueltas detectadas
     int display_counter = 0;
     int ref_rev_steps = 0;   // pasos de la primera vuelta completa
+    int rev_tolerance = REV_STEPS_MIN_TOLERANCE;
     int rev_mismatch = 0;    // vueltas cuyo conteo se sale de la tolerancia
     bool last_ir = stepper_read_ir();
 
@@ -182,9 +184,15 @@ int Device_t::run(bool showVersion) {
         if (ir && !last_ir) {
             // Flanco de subida: el objeto pasó por el sensor.
             ++revolutions;
-            if (revolutions == 1) {
+            // La vuelta 1 es parcial (el conteo empieza a mitad de giro), así
+            // que la referencia se toma de la primera vuelta completa.
+            if (revolutions == 2 && ref_rev_steps == 0) {
                 ref_rev_steps = steps;
-            } else if (std::abs(steps - ref_rev_steps) > REV_STEPS_TOLERANCE) {
+                rev_tolerance = (steps / 100 > REV_STEPS_MIN_TOLERANCE)
+                                    ? steps / 100
+                                    : REV_STEPS_MIN_TOLERANCE;
+            } else if (ref_rev_steps > 0 &&
+                       std::abs(steps - ref_rev_steps) > rev_tolerance) {
                 ++rev_mismatch;
                 std::printf("Aviso: vuelta %d con %d pasos (referencia %d)\n",
                             revolutions, steps, ref_rev_steps);
@@ -226,11 +234,11 @@ int Device_t::run(bool showVersion) {
     std::printf("\nDetenido. Vueltas: %d | pasos desde el último sensor: %d\n",
                 revolutions, steps);
     if (ref_rev_steps > 0) {
-        std::printf("Pasos por vuelta de referencia: %d | vueltas fuera de "
-                    "tolerancia (+-%d): %d\n",
-                    ref_rev_steps, REV_STEPS_TOLERANCE, rev_mismatch);
+        std::printf("Pasos por vuelta de referencia: %d (+-%d) | vueltas fuera "
+                    "de tolerancia: %d\n",
+                    ref_rev_steps, rev_tolerance, rev_mismatch);
         if (rev_mismatch > 0) {
-            std::printf("Posible pérdida de flancos: aumente STEP_DELAY_US.\n");
+            std::printf("Posible pérdida de flancos: aumente --step-delay.\n");
         }
     }
     return 0;
