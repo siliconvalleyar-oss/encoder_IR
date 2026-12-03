@@ -7,6 +7,11 @@
 #include <unistd.h>
 #include <iostream>
 
+// Callback de avance de find_limits(). Debe coincidir con el declarado en
+// include/core/Device_t.hpp (no se incluye aquí para no arrastrar la OLED).
+using LimitStatusCallback = void (*)(const char* phase, int steps, int limit1,
+                                     int limit2);
+
 // --- Modo simulación x86 (sin hardware RPi) ---
 // Cuando se compila con -DBCM2835_SIMULATION (ej. en compilación cruzada x86),
 // estas funciones son stubs que no acceden al hardware pero permiten compilar.
@@ -63,10 +68,12 @@ bool stepper_read_ir() {
 
 // Buscar límites de carrera (simulación). Misma interfaz y mismas fases que la
 // versión real para que Device_t pueda enlazar en ambos modos.
-std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
+std::pair<int, int> find_limits(int delay_us, int max_steps_search,
+                                LimitStatusCallback status) {
     std::printf("=== Búsqueda de límites de carrera (simulación) ===\n");
     (void)delay_us;
     (void)max_steps_search;
+    if (status) status("Avance", 0, 0, 0);
 
     // Fase 1: avance rápido hasta el primer tope.
     stepper_set_direction(true);
@@ -80,10 +87,14 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
     std::printf("Límite 2 detectado a %d pasos (rápido, simulación)\n",
                 steps_to_limit2);
 
+    if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
+
     // Fases 3 y 4: retroceso y aproximación lenta hasta el borde (calibración).
     stepper_set_direction(true);
     stepper_set_direction(false);
     const int steps_calibration = 12;
+    if (status) status("Aprox.", steps_calibration, steps_to_limit1,
+                       steps_to_limit2);
     std::printf("Calibrado con aproximación lenta de %d pasos (simulación)\n",
                 steps_calibration);
 
@@ -157,6 +168,12 @@ static constexpr int STEPS_PER_REV = 200;
 // aproximación fina para localizar el borde exacto del sensor.
 static constexpr int LIMIT_FAST_DELAY_US = 200;
 static constexpr int LIMIT_SLOW_DELAY_US = 1500;
+// Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
+// para no perder pasos al arrancar desde parado.
+static constexpr int LIMIT_START_DELAY_US = 1200;
+static constexpr int LIMIT_RAMP_DELTA_US = 25;
+// Cada cuántos pasos se informa del avance (evita saturar el bus I2C).
+static constexpr int LIMIT_STATUS_EVERY = 500;
 
 // Inicializar el controlador bcm2835
 bool stepper_motor_init() {
@@ -183,13 +200,11 @@ bool stepper_motor_init() {
     return true;
 }
 
-// Establecer dirección del motor
+// Establecer dirección del motor. El A4988 exige que DIR esté estable al
+// menos 200 ns antes del pulso de STEP; se dejan 10 us de margen.
 void stepper_set_direction(bool dir) {
-    if (dir) {
-        bcm2835_gpio_write(PIN_DIR, HIGH);
-    } else {
-        bcm2835_gpio_write(PIN_DIR, LOW);
-    }
+    bcm2835_gpio_write(PIN_DIR, dir ? HIGH : LOW);
+    delayMicroseconds(10);
     std::printf("[bcm2835] Dirección: %s\n", dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
 }
 
@@ -255,7 +270,8 @@ int stepper_calibrate(int delay_us) {
 //   3. Retrocede despacio para salir del tope.
 //   4. Avanza despacio hasta el borde exacto del sensor (calibración fina).
 // Retorna par {pasos hasta el límite 1, pasos hasta el límite 2}.
-std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
+std::pair<int, int> find_limits(int delay_us, int max_steps_search,
+                                LimitStatusCallback status) {
     const int fast_delay = (delay_us > 0) ? delay_us : LIMIT_FAST_DELAY_US;
     const int slow_delay = (fast_delay < LIMIT_SLOW_DELAY_US) ? LIMIT_SLOW_DELAY_US
                                                              : fast_delay;
@@ -264,16 +280,26 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
     std::printf("Avance rápido: %d us/paso | Calibración fina: %d us/paso\n",
                 fast_delay, slow_delay);
 
-    // Fase 1: avance rápido hasta el primer tope.
+    // Fase 1: avance rápido con rampa de arranque hasta el primer tope.
     stepper_set_direction(true);
+    if (status) status("Avance", 0, 0, 0);
     int steps_to_limit1 = 0;
     bool found1 = false;
+    int delay = LIMIT_START_DELAY_US;
     while (steps_to_limit1 < max_steps_search) {
-        stepper_step(fast_delay);
+        stepper_step(delay);
         ++steps_to_limit1;
+        // Acelera progresivamente hasta el retardo de régimen.
+        if (delay > fast_delay) {
+            delay -= LIMIT_RAMP_DELTA_US;
+            if (delay < fast_delay) delay = fast_delay;
+        }
         if (stepper_read_ir()) {
             found1 = true;
             break;
+        }
+        if (status && (steps_to_limit1 % LIMIT_STATUS_EVERY) == 0) {
+            status("Avance", steps_to_limit1, 0, 0);
         }
     }
     if (!found1) {
@@ -282,22 +308,33 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
         return std::make_pair(0, 0);
     }
     std::printf("Límite 1 detectado a %d pasos (rápido).\n", steps_to_limit1);
+    if (status) status("Avance", steps_to_limit1, steps_to_limit1, 0);
 
     // Fase 2: invertir el sentido y buscar el tope contrario. Primero hay que
     // salir del tope actual (IR -> LOW) para no confundirlo con el de enfrente.
+    // También arranca con rampa desde parado tras la inversión.
     stepper_set_direction(false);
+    if (status) status("Inverso", 0, steps_to_limit1, 0);
     int steps_to_limit2 = 0;
     bool released = false;
     bool found2 = false;
+    delay = LIMIT_START_DELAY_US;
     while (steps_to_limit2 < max_steps_search) {
-        stepper_step(fast_delay);
+        stepper_step(delay);
         ++steps_to_limit2;
+        if (delay > fast_delay) {
+            delay -= LIMIT_RAMP_DELTA_US;
+            if (delay < fast_delay) delay = fast_delay;
+        }
         const bool ir = stepper_read_ir();
         if (!released) {
             released = !ir;
         } else if (ir) {
             found2 = true;
             break;
+        }
+        if (status && released && (steps_to_limit2 % LIMIT_STATUS_EVERY) == 0) {
+            status("Inverso", steps_to_limit2, steps_to_limit1, 0);
         }
     }
     if (!found2) {
@@ -310,6 +347,7 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
 
     // Fase 3: retroceso lento para salir del tope antes de la aproximación fina.
     stepper_set_direction(true);
+    if (status) status("Aprox.", 0, steps_to_limit1, steps_to_limit2);
     int backoff_steps = 0;
     while (backoff_steps < max_steps_search && stepper_read_ir()) {
         stepper_step(slow_delay);
@@ -325,6 +363,8 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
     }
     std::printf("Calibrado: retroceso de %d pasos y aproximación fina de %d pasos.\n",
                 backoff_steps, calibration_steps);
+    if (status) status("Calibrado", calibration_steps, steps_to_limit1,
+                       steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
     return std::make_pair(steps_to_limit1, steps_to_limit2);
@@ -363,7 +403,7 @@ void stepper_demo() {
 
     // Buscar límites de carrera
     std::printf("\n--- Búsqueda de límites de carrera ---\n");
-    auto [lim1, lim2] = find_limits(LIMIT_FAST_DELAY_US, 25000);
+    auto [lim1, lim2] = find_limits(LIMIT_FAST_DELAY_US, 25000, nullptr);
     std::printf("Límite 1: %d pasos, Límite 2: %d pasos\n", lim1, lim2);
 
     std::printf("--- Fin demo ---\n");

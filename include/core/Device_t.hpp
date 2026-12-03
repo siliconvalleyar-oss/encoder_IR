@@ -81,6 +81,15 @@ public:
     int runDemo();
 
     /**
+     * @brief Busca los límites de carrera mostrando el avance en la OLED.
+     * @details Inicializa el motor y el display (si responde) y ejecuta
+     * find_limits(), refrescando la pantalla con la fase, los pasos y los
+     * límites detectados. Al terminar deja la posición calibrada en pantalla.
+     * @return Código de salida (0 = éxito).
+     */
+    int runLimits();
+
+    /**
      * @brief Enciende todos los píxeles de la pantalla (vacía en blanco).
      * @details Útil para validar visualmente que el display muestra contenido
      * (patrón inconfundible de pantalla completa). Mantiene la imagen visible
@@ -119,15 +128,28 @@ private:
 // --- Control del motor paso a paso (implementado en StepperMotor.cpp) -------
 
 /**
+ * @brief Notificación del avance de la búsqueda de límites.
+ * @param phase Nombre de la fase en curso ("Avance", "Inverso", ...).
+ * @param steps Pasos dados en la fase actual.
+ * @param limit1 Pasos del límite 1 ya detectado (0 si aún no).
+ * @param limit2 Pasos del límite 2 ya detectado (0 si aún no).
+ */
+using LimitStatusCallback = void (*)(const char* phase, int steps, int limit1,
+                                     int limit2);
+
+/**
  * @brief Busca los límites de carrera del motor con el sensor IR.
- * @details Avanza rápido hasta el primer tope; al detectarlo invierte el
- * sentido y busca el final de carrera opuesto; por último retrocede y se
- * aproxima despacio hasta el borde del sensor para calibrar la posición.
+ * @details Avanza rápido (con rampa de arranque) hasta el primer tope; al
+ * detectarlo invierte el sentido y busca el final de carrera opuesto; por
+ * último retrocede y se aproxima despacio hasta el borde del sensor para
+ * calibrar la posición.
  * @param delay_us Retardo entre pasos durante la búsqueda rápida, en
  * microsegundos (0 usa el valor por defecto).
  * @param max_steps_search Máximo de pasos a probar en cada sentido.
+ * @param status Callback opcional para informar del avance (p. ej. a la OLED).
  * @return Par {pasos hasta el límite 1, pasos hasta el límite 2}.
  */
-std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
+std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000,
+                                LimitStatusCallback status = nullptr);
 
 #endif // DEVICE_T_HPP

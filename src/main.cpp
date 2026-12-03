@@ -21,12 +21,8 @@
 
 #include <memory>
 #include <cstring>
-#include <cstdio>
 
 #include "Device_t.hpp"
-
-// Funciones del motor paso a paso definidas en StepperMotor.cpp.
-extern bool stepper_motor_init();
 
 /**
  * @brief Punto de entrada de la aplicación.
@@ -52,16 +48,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Búsqueda de límites: solo motor y sensor, sin tocar la pantalla OLED.
+    // Búsqueda de límites: motor, sensor y estado en la OLED.
     if (limitsMode) {
-        if (!stepper_motor_init()) {
-            std::printf("Error: no se pudo inicializar el motor paso a paso.\n");
-            return 1;
-        }
-        const auto limits = find_limits(200, 25000);
-        std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",
-                    limits.first, limits.second);
-        return 0;
+        auto limitsDevice = std::make_unique<Device::Device_t>();
+        return limitsDevice->runLimits();
     }
 
     // Crea el dispositivo (incluye la pantalla OLED) con memoria gestionada.

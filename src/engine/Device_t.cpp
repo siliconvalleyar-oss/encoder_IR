@@ -18,6 +18,7 @@
 #endif
 
 #include <cstdio>
+#include <cstdlib>
 #include <csignal>
 #include <unistd.h>
 
@@ -36,6 +37,34 @@ volatile std::sig_atomic_t g_stop = 0;
 
 void requestStop(int /*signal*/) {
     g_stop = 1;
+}
+
+// OLED que usa el callback de avance de find_limits() (nullptr si no hay
+// display disponible).
+SSD1306* g_limits_oled = nullptr;
+
+// Pinta en la OLED la fase y los pasos de la búsqueda de límites.
+void limitsStatus(const char* phase, int steps, int limit1, int limit2) {
+    if (!g_limits_oled) {
+        return;
+    }
+    g_limits_oled->OLEDclearBuffer();
+    g_limits_oled->setTextSize(1);
+    g_limits_oled->setTextColor(WHITE);
+    g_limits_oled->setCursor(0, 0);
+    g_limits_oled->print("Limites");
+    g_limits_oled->setCursor(0, 16);
+    g_limits_oled->print(phase);
+    g_limits_oled->setCursor(0, 28);
+    g_limits_oled->print("Pasos: ");
+    g_limits_oled->print(steps);
+    g_limits_oled->setCursor(0, 40);
+    g_limits_oled->print("L1: ");
+    g_limits_oled->print(limit1);
+    g_limits_oled->setCursor(0, 52);
+    g_limits_oled->print("L2: ");
+    g_limits_oled->print(limit2);
+    g_limits_oled->OLEDupdate();
 }
 
 } // namespace
@@ -90,22 +119,47 @@ int Device_t::run(bool showVersion) {
     std::printf("Cada flanco de subida del sensor cierra una vuelta.\n");
     std::printf("Presione Ctrl+C para detener.\n\n");
 
-    constexpr int STEP_DELAY_US = 1000;  // 1 ms por paso
-    constexpr int DISPLAY_EVERY = 25;    // refresco de la OLED cada 25 pasos
+    // 400 us por paso = 2500 pasos/s. El sensor se lee una vez por paso, así
+    // que la bandera debe cubrir al menos un paso frente al sensor (con 200
+    // pasos/vuelta, 1,8 grados); si no, se perderían flancos.
+    constexpr int STEP_DELAY_US = 400;
+    // Cada refresco de la OLED envía 1024 bytes por I2C y bloquea el bucle
+    // unos 25 ms, así que se actualiza cada 200 pasos para no frenar el motor.
+    constexpr int DISPLAY_EVERY = 200;
+    // Desfase admitido entre vueltas por el muestreo (un paso arriba o abajo).
+    constexpr int REV_STEPS_TOLERANCE = 1;
+    // Rampa de arranque y frenado: se sale de parado más despacio y se acelera
+    // hasta el régimen; al detener se frena igual para no perder pasos.
+    constexpr int START_DELAY_US = 2000;
+    constexpr int RAMP_DELTA_US = 25;
+    int step_delay = START_DELAY_US;
 
-    int steps = 0;          // pasos desde el último sensor
-    int revolutions = 0;    // vueltas detectadas
+    int steps = 0;           // pasos desde el último sensor
+    int revolutions = 0;     // vueltas detectadas
     int display_counter = 0;
+    int ref_rev_steps = 0;   // pasos de la primera vuelta completa
+    int rev_mismatch = 0;    // vueltas cuyo conteo se sale de la tolerancia
     bool last_ir = stepper_read_ir();
 
     while (!g_stop) {
-        stepper_step(STEP_DELAY_US);
+        stepper_step(step_delay);
+        if (step_delay > STEP_DELAY_US) {
+            step_delay -= RAMP_DELTA_US;
+            if (step_delay < STEP_DELAY_US) step_delay = STEP_DELAY_US;
+        }
         ++steps;
 
         const bool ir = stepper_read_ir();
         if (ir && !last_ir) {
             // Flanco de subida: el objeto pasó por el sensor.
             ++revolutions;
+            if (revolutions == 1) {
+                ref_rev_steps = steps;
+            } else if (std::abs(steps - ref_rev_steps) > REV_STEPS_TOLERANCE) {
+                ++rev_mismatch;
+                std::printf("Aviso: vuelta %d con %d pasos (referencia %d)\n",
+                            revolutions, steps, ref_rev_steps);
+            }
             std::printf("Vuelta %d completada: %d pasos\n", revolutions, steps);
             steps = 0;
             display_counter = DISPLAY_EVERY; // forzar refresco inmediato
@@ -133,8 +187,68 @@ int Device_t::run(bool showVersion) {
         }
     }
 
+    // Frenado: se dan pasos aumentando el retardo hasta el de arranque.
+    while (step_delay < START_DELAY_US) {
+        step_delay += RAMP_DELTA_US;
+        if (step_delay > START_DELAY_US) step_delay = START_DELAY_US;
+        stepper_step(step_delay);
+    }
+
     std::printf("\nDetenido. Vueltas: %d | pasos desde el último sensor: %d\n",
                 revolutions, steps);
+    if (ref_rev_steps > 0) {
+        std::printf("Pasos por vuelta de referencia: %d | vueltas fuera de "
+                    "tolerancia (+-%d): %d\n",
+                    ref_rev_steps, REV_STEPS_TOLERANCE, rev_mismatch);
+        if (rev_mismatch > 0) {
+            std::printf("Posible pérdida de flancos: aumente STEP_DELAY_US.\n");
+        }
+    }
+    return 0;
+}
+
+// --- Método runLimits ---
+int Device_t::runLimits() {
+    printVersion();
+
+    // La OLED es opcional: si no responde, el avance sale solo por consola.
+    if (oled_) {
+        oled_->OLEDbegin();
+        hwReady_ = oled_->OLEDisReady();
+        if (!hwReady_) {
+            std::printf("Advertencia: el display OLED no responde; el avance se "
+                        "muestra solo por consola.\n");
+        }
+    }
+
+    if (!stepper_motor_init()) {
+        std::printf("Error: no se pudo inicializar el motor paso a paso.\n");
+        return 1;
+    }
+
+    g_limits_oled = hwReady_ ? oled_.get() : nullptr;
+    const auto limits =
+        find_limits(200, 25000, g_limits_oled ? limitsStatus : nullptr);
+    g_limits_oled = nullptr;
+
+    std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",
+                limits.first, limits.second);
+
+    // Deja visible el resultado de la calibración.
+    if (oled_ && hwReady_) {
+        oled_->OLEDclearBuffer();
+        oled_->setTextSize(1);
+        oled_->setTextColor(WHITE);
+        oled_->setCursor(0, 0);
+        oled_->print(limits.first > 0 ? "CALIBRADO" : "SIN LIMITE");
+        oled_->setCursor(0, 16);
+        oled_->print("Limite 1: ");
+        oled_->print(limits.first);
+        oled_->setCursor(0, 28);
+        oled_->print("Limite 2: ");
+        oled_->print(limits.second);
+        oled_->OLEDupdate();
+    }
     return 0;
 }
 
