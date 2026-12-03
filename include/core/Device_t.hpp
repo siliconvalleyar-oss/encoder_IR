@@ -120,9 +120,11 @@ private:
 
 /**
  * @brief Busca los límites de carrera del motor con el sensor IR.
- * @details Mueve el motor en un sentido hasta que el sensor IR se activa y
- * luego en el sentido contrario hasta activarlo de nuevo.
- * @param delay_us Retardo entre pasos, en microsegundos.
+ * @details Avanza rápido hasta el primer tope; al detectarlo invierte el
+ * sentido y busca el final de carrera opuesto; por último retrocede y se
+ * aproxima despacio hasta el borde del sensor para calibrar la posición.
+ * @param delay_us Retardo entre pasos durante la búsqueda rápida, en
+ * microsegundos (0 usa el valor por defecto).
  * @param max_steps_search Máximo de pasos a probar en cada sentido.
  * @return Par {pasos hasta el límite 1, pasos hasta el límite 2}.
  */
