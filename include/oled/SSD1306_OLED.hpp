@@ -96,6 +96,8 @@ class SSD1306 : public SSD1306_graphics  {
 	void OLEDBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t* data, bool invert);
 	
 	void OLEDbegin(uint16_t I2C_speed = 0, uint8_t I2c_address= SSD1306_ADDR );
+	/** @brief true si el bus I2C quedó abierto y el display es accesible. */
+	bool OLEDisReady(void) const { return _I2C_fd >= 0; }
 	void OLEDinit(void);
 	void OLEDReset(void);
 	void OLEDPowerDown(void);

@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <unistd.h>
 #include <iostream>
 
@@ -58,6 +59,32 @@ bool stepper_read_ir() {
     static bool ir_state = false;
     ir_state = !ir_state; // toggle cada llamada para simulación
     return ir_state;
+}
+
+// Buscar límites de carrera (simulación). Misma interfaz que la versión real
+// para que Device_t pueda enlazar en ambos modos.
+std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
+    std::printf("=== Búsqueda de límites de carrera (simulación) ===\n");
+    (void)max_steps_search;
+
+    stepper_set_direction(true);
+    for (int i = 0; i < 10; ++i) {
+        stepper_step(delay_us);
+    }
+    const int steps_to_limit1 = 42;
+    std::printf("Límite 1 activado después de %d pasos (simulación)\n",
+                steps_to_limit1);
+
+    stepper_set_direction(false);
+    for (int i = 0; i < 10; ++i) {
+        stepper_step(delay_us);
+    }
+    const int steps_to_limit2 = 158;
+    std::printf("Límite 2 activado después de %d pasos (simulación)\n",
+                steps_to_limit2);
+
+    std::printf("=== Búsqueda completada ===\n");
+    return std::make_pair(steps_to_limit1, steps_to_limit2);
 }
 
 // Calibrar motor (simulación)
@@ -215,7 +242,7 @@ int stepper_calibrate(int delay_us) {
 // Buscar límites de carrera: mover en un sentido hasta activar sensor,
 // luego en el sentido opuesto hasta activarlo nuevamente.
 // Retorna par {posicion_limite_1, posicion_limite_2}.
-std::pair<int, int> find_limits(int delay_us, int max_steps_search = 1000) {
+std::pair<int, int> find_limits(int delay_us, int max_steps_search) {
     std::printf("=== Búsqueda de límites de carrera ===\n");
 
     // 1. Buscar límite en un sentido (sentido horario = HIGH en PIN_DIR)
@@ -293,7 +320,7 @@ void stepper_demo() {
 
     // Buscar límites de carrera
     std::printf("\n--- Búsqueda de límites de carrera ---\n");
-    auto [lim1, lim2] = find_limits(500);
+    auto [lim1, lim2] = find_limits(500, 1000);
     std::printf("Límite 1: %d pasos, Límite 2: %d pasos\n", lim1, lim2);
 
     std::printf("--- Fin demo ---\n");

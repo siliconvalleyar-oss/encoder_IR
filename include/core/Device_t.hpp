@@ -20,6 +20,7 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 // Incluye la cabecera de la pantalla OLED (SSD1306), que usa la capa I2C Linux.
 #include "SSD1306_OLED.hpp"
@@ -34,7 +35,8 @@
  * @brief Espacio de nombres que agrupa los componentes de alto nivel del dispositivo.
  */
 namespace Device {
-    std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
+
+/**
  * @class Device_t
  * @brief Encapsula el ciclo de vida y el funcionamiento de la pantalla OLED.
  *
@@ -113,5 +115,17 @@ private:
 };
 
 } // namespace Device
+
+// --- Control del motor paso a paso (implementado en StepperMotor.cpp) -------
+
+/**
+ * @brief Busca los límites de carrera del motor con el sensor IR.
+ * @details Mueve el motor en un sentido hasta que el sensor IR se activa y
+ * luego en el sentido contrario hasta activarlo de nuevo.
+ * @param delay_us Retardo entre pasos, en microsegundos.
+ * @param max_steps_search Máximo de pasos a probar en cada sentido.
+ * @return Par {pasos hasta el límite 1, pasos hasta el límite 2}.
+ */
+std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
 
 #endif // DEVICE_T_HPP

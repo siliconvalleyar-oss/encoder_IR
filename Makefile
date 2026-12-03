@@ -72,11 +72,27 @@ else
   CC := g++
 endif
 
+# --- Detección de arquitectura local -----------------------------------------
+# uname -m → aarch64 / armv7l / x86_64 / i686 / ...
+HOST_ARCH := $(shell uname -m)
+
+# --- Selección de modo hardware real / simulación ----------------------------
+# En x86 (nativo) no hay GPIO ni bcm2835: se compila en modo simulación. En una
+# Raspberry Pi nativa (armv7l/aarch64) o en compilación cruzada, se usa bcm2835.
+SIMULATION :=
+ifeq ($(ARCH),native)
+  ifeq ($(filter arm%,$(HOST_ARCH)),)
+    SIMULATION := 1
+  endif
+endif
+
 # --- Flags comunes ------------------------------------------------------------
 # -DVERSION para mostrar la versión en tiempo de compilación (macro).
-# : modo simulación para compilación en x86 (sin hardware RPi).
-#   En Raspberry Pi real, este flag no se define y bcm2835 funciona nativamente.
-CPPFLAGS += -DVERSION="\"$(VERSION)\"" -DBCM2835_ENABLED -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+# -DBCM2835_SIMULATION solo cuando no hay hardware disponible.
+CPPFLAGS += -DVERSION="\"$(VERSION)\"" -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+ifdef SIMULATION
+  CPPFLAGS += -DBCM2835_SIMULATION
+endif
 
 # Estándar C++17 y advertencias. sin -Werror para no romper el build.
 CXXFLAGS += -std=c++17 -Wall -Wextra -O2
@@ -84,16 +100,10 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -O2
 # Librerías necesarias: matemáticas (usada por los gráficos del OLED).
 # Nota: el acceso I2C se realiza por /dev/i2c-N (ioctl), sin depender de bcm2835.
 LIBS := -lm
-# bcm2835 solo se enlaza cuando StepperMotor.cpp usa GPIO real: ARM nativo o cross.
-ifneq ($(filter arm%,$(shell uname -m)),)
-  LIBS += -lbcm2835
-else ifeq ($(ARCH),cross)
+# bcm2835 solo se enlaza cuando StepperMotor.cpp usa GPIO real.
+ifndef SIMULATION
   LIBS += -lbcm2835
 endif
-
-# --- Detección de arquitectura local para compilación cruzada automática ------
-# uname -m → aarch64 / armv7l / x86_64 / i686 / ...
-HOST_ARCH := $(shell uname -m)
 
 # Mapeo de arquitectura local → triple del compilador cruzado:
 #   x86_64 / i686  → compila para ARM64 (RPi moderna de 64 bits)
@@ -189,6 +199,7 @@ runnosudo: $(BINARY)
 info:
 	@echo "VERSION=$(VERSION)"
 	@echo "ARCH=$(ARCH)"
+	@echo "SIMULATION=$(SIMULATION)"
 	@echo "CC=$(CC)"
 	@echo "Objetos: $(OBJS)"
 
