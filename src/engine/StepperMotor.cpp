@@ -84,9 +84,24 @@ void stepper_print_status(int steps) {
 
 void stepper_demo() {
     std::printf("\n--- Demo del motor paso a paso (simulación) ---\n");
-    std::printf("Nota: Sin hardware real, motor no gira.\n");
+    std::printf("Nota: Sin hardware real, motor no gira físicamente.\n");
     std::printf("Lógica: HIGH = objeto pasando, LOW = sin objeto\n");
-    std::printf("--- Fin demo ---\n");
+    std::printf("Ejecutando búsqueda de límites simulada...\n");
+
+    // En simulación, alternate el estado del sensor para simular encontrar límites
+    static bool dir = true;
+    stepper_set_direction(dir);
+    dir = !dir; // cambiar dirección próxima vez
+
+    // Mover pasos simulados "hacia" el límite
+    for (int i = 0; i < 10; ++i) {
+        stepper_step(1000);
+    }
+
+    // "Encontrar" límites simulados (valores fijos para demo)
+    std::printf("Límite 1 (simulación): 42 pasos\n");
+    std::printf("Límite 2 (simulación): 158 pasos\n");
+    std::printf("--- Fin demo simulado ---\n");
 }
 
 // Inicializar bcm2835 wrapper (simulación)
@@ -195,6 +210,54 @@ int stepper_calibrate(int delay_us) {
     return -1;
 }
 
+// Buscar límites de carrera: mover en un sentido hasta activar sensor,
+// luego en el sentido opuesto hasta activarlo nuevamente.
+// Retorna par {posicion_limite_1, posicion_limite_2}.
+std::pair<int, int> find_limits(int delay_us, int max_steps_search = 1000) {
+    std::printf("=== Búsqueda de límites de carrera ===\n");
+
+    // 1. Buscar límite en un sentido (sentido horario = HIGH en PIN_DIR)
+    std::printf("Girando para encontrar límite 1...\n");
+    stepper_set_direction(true);  // Un sentido
+    int steps_to_limit1 = 0;
+    bool found1 = false;
+
+    for (int i = 0; i < max_steps_search; ++i) {
+        stepper_step(delay_us);
+        ++steps_to_limit1;
+        if (stepper_read_ir()) {
+            std::printf("Límite 1 activado después de %d pasos\n", steps_to_limit1);
+            found1 = true;
+            break;
+        }
+    }
+    if (!found1) {
+        std::printf("No se encontró límite 1 en %d pasos\n", max_steps_search);
+    }
+
+    // 2. Buscar límite en sentido opuesto
+    std::printf("Girando sentido opuesto para encontrar límite 2...\n");
+    stepper_set_direction(false);  // Sentido opuesto
+    int steps_to_limit2 = 0;
+    bool found2 = false;
+
+    for (int i = 0; i < max_steps_search; ++i) {
+        stepper_step(delay_us);
+        ++steps_to_limit2;
+        if (stepper_read_ir()) {
+            std::printf("Límite 2 activado después de %d pasos\n", steps_to_limit2);
+            found2 = true;
+            break;
+        }
+    }
+    if (!found2) {
+        std::printf("No se encontró límite 2 en %d pasos\n", max_steps_search);
+    }
+
+    std::printf("=== Búsqueda completada ===\n");
+    return std::make_pair(found1 ? steps_to_limit1 : 0, found2 ? steps_to_limit2 : 0);
+}
+
 void stepper_print_status(int steps) {
     std::printf("Pasos dados: %d | Vueltas aproximadas: %.2f\n",
                 steps, static_cast<double>(steps) / STEPS_PER_REV);
@@ -225,6 +288,11 @@ void stepper_demo() {
         bool ir = stepper_read_ir();
         std::printf("Lectura %d: sensor %s\n", i + 1, ir ? "HIGH (objeto pasando)" : "LOW (sin objeto)");
     }
+
+    // Buscar límites de carrera
+    std::printf("\n--- Búsqueda de límites de carrera ---\n");
+    auto [lim1, lim2] = find_limits(500);
+    std::printf("Límite 1: %d pasos, Límite 2: %d pasos\n", lim1, lim2);
 
     std::printf("--- Fin demo ---\n");
 }
