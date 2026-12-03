@@ -67,8 +67,8 @@ bool stepper_read_ir() {
 
 // Buscar límites de carrera (simulación). Misma interfaz y mismas fases que la
 // versión real para que Device_t pueda enlazar en ambos modos.
-std::pair<int, int> find_limits(const LimitSearchConfig& config,
-                                LimitStatusCallback status) {
+LimitSearchResult find_limits(const LimitSearchConfig& config,
+                              LimitStatusCallback status) {
     std::printf("=== Búsqueda de límites de carrera (simulación) ===\n");
     (void)config;
     if (status) status("Avance", 0, 0, 0);
@@ -96,8 +96,19 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
     std::printf("Calibrado con aproximación lenta de %d pasos (simulación)\n",
                 steps_calibration);
 
+    // Fase 5: volver al tope derecho (origen de la CNC).
+    stepper_set_direction(true);
+    if (status) status("Home", 0, steps_to_limit1, steps_to_limit2);
+    std::printf("Origen (home): tope derecho, recorrido %d pasos (simulación)\n",
+                steps_to_limit2);
+
     std::printf("=== Búsqueda completada ===\n");
-    return std::make_pair(steps_to_limit1, steps_to_limit2);
+
+    LimitSearchResult result;
+    result.right_steps = steps_to_limit1;
+    result.left_steps = steps_to_limit2;
+    result.ok = true;
+    return result;
 }
 
 // Calibrar motor (simulación)
@@ -265,15 +276,18 @@ int stepper_calibrate(int delay_us) {
     return -1;
 }
 
-// Buscar límites de carrera (homing):
-//   1. Avance rápido hasta detectar el primer tope con el sensor.
-//   2. Al detectarlo, invierte el sentido y busca el final de carrera opuesto,
+// Calibración de topes para arranque de CNC (homing):
+//   1. Avance rápido hasta detectar el tope derecho con el sensor.
+//   2. Al detectarlo, invierte el sentido y busca el tope izquierdo,
 //      esperando primero a que el sensor se libere.
-//   3. Retrocede despacio para salir del tope.
+//   3. Retrocede despacio para salir del tope izquierdo.
 //   4. Avanza despacio hasta el borde exacto del sensor (calibración fina).
-// Retorna par {pasos hasta el límite 1, pasos hasta el límite 2}.
-std::pair<int, int> find_limits(const LimitSearchConfig& config,
-                                LimitStatusCallback status) {
+//   5. Vuelve despacio al tope derecho y retrocede unos pasos para liberar el
+//      sensor: la máquina queda en el origen (home) lista para trabajar.
+// Retorna el tope derecho, el recorrido útil hasta el izquierdo y si la
+// calibración terminó completa.
+LimitSearchResult find_limits(const LimitSearchConfig& config,
+                              LimitStatusCallback status) {
     const int fast_delay = (config.fast_delay_us > 0) ? config.fast_delay_us
                                                       : LimitSearchConfig{}.fast_delay_us;
     const int slow_delay = (config.slow_delay_us > fast_delay)
@@ -399,8 +413,60 @@ std::pair<int, int> find_limits(const LimitSearchConfig& config,
     notify_now("Calibrado", calibration_steps, steps_to_limit1,
                steps_to_limit2);
 
+    // Fase 5: volver despacio al tope derecho para dejar el origen de la CNC.
+    // Primero hay que liberar el sensor izquierdo (IR -> LOW) y recién después
+    // detectar el tope derecho, igual que en la fase 2.
+    stepper_set_direction(true);
+    notify_now("Home", 0, steps_to_limit1, steps_to_limit2);
+    int home_steps = 0;
+    bool home_released = false;
+    bool home_found = false;
+    while (home_steps < max_steps_search) {
+        stepper_step(slow_delay);
+        ++home_steps;
+        const bool ir = stepper_read_ir();
+        if (!home_released) {
+            home_released = !ir;
+        } else if (ir) {
+            home_found = true;
+            break;
+        }
+        notify("Home", home_steps, steps_to_limit1, steps_to_limit2);
+    }
+
+    // Retroceso corto desde el tope derecho: el sensor queda libre y el eje
+    // apoyado en el origen, no forzado contra el final de carrera.
+    int home_backoff_steps = 0;
+    if (home_found) {
+        stepper_set_direction(false);
+        while (home_backoff_steps < max_steps_search && stepper_read_ir()) {
+            stepper_step(slow_delay);
+            ++home_backoff_steps;
+            notify("Home", home_backoff_steps, steps_to_limit1,
+                   steps_to_limit2);
+        }
+    }
+
+    // Recorrido útil medido en la vuelta lenta al origen (de tope a tope). Si el
+    // origen no apareció, se conserva la medida rápida de la fase 2.
+    const int travel_steps = home_found ? home_steps : steps_to_limit2;
+
+    std::printf("Origen: tope derecho, sensor libre tras %d pasos.\n",
+                home_backoff_steps);
+    std::printf("Recorrido útil (tope derecho -> izquierdo): %d pasos.\n",
+                travel_steps);
+    std::printf("Listo para trabajar: 0 = origen, %d = tope izquierdo.\n",
+                travel_steps);
+    notify_now(home_found ? "HOME LISTO" : "SIN HOME", travel_steps,
+               steps_to_limit1, travel_steps);
+
     std::printf("=== Búsqueda completada ===\n");
-    return std::make_pair(steps_to_limit1, steps_to_limit2);
+
+    LimitSearchResult result;
+    result.right_steps = steps_to_limit1;
+    result.left_steps = travel_steps;
+    result.ok = found1 && found2 && home_found;
+    return result;
 }
 
 void stepper_print_status(int steps) {
@@ -436,8 +502,9 @@ void stepper_demo() {
 
     // Buscar límites de carrera
     std::printf("\n--- Búsqueda de límites de carrera ---\n");
-    auto [lim1, lim2] = find_limits(LimitSearchConfig{}, nullptr);
-    std::printf("Límite 1: %d pasos, Límite 2: %d pasos\n", lim1, lim2);
+    const LimitSearchResult limits = find_limits(LimitSearchConfig{}, nullptr);
+    std::printf("Tope derecho: %d pasos, recorrido útil: %d pasos\n",
+                limits.right_steps, limits.left_steps);
 
     std::printf("--- Fin demo ---\n");
 }

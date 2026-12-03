@@ -13,6 +13,7 @@
 #include "Device_t.hpp"
 
 #include <fstream>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 // Versión por defecto en caso de que el Makefile no la defina.
@@ -62,10 +63,10 @@ void limitsStatus(const char* phase, int steps, int limit1, int limit2) {
     g_limits_oled->print("Pasos: ");
     g_limits_oled->print(steps);
     g_limits_oled->setCursor(0, 40);
-    g_limits_oled->print("L1: ");
+    g_limits_oled->print("Der: ");
     g_limits_oled->print(limit1);
     g_limits_oled->setCursor(0, 52);
-    g_limits_oled->print("L2: ");
+    g_limits_oled->print("Izq: ");
     g_limits_oled->print(limit2);
     g_limits_oled->OLEDupdate();
 }
@@ -298,6 +299,7 @@ int Device_t::runContinuous() {
             stepper_set_direction(dir);
             ++reversals;
             std::printf("Reversa %d (flanco del sensor IR)\n", reversals);
+            usleep(50000); // 50 ms de delay para que el motor pueda girar antes de la próxima detección
         }
         last_ir = ir;
     }
@@ -341,13 +343,15 @@ int Device_t::runLimits() {
         find_limits(config, g_limits_oled ? limitsStatus : nullptr);
     g_limits_oled = nullptr;
 
-    std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",
-                limits.first, limits.second);
+    const int lim1 = limits.right_steps;
+    const int lim2 = limits.left_steps;
+
+    std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n", lim1, lim2);
 
     // Guardar límites a archivo JSON
     nlohmann::json j;
-    j["limite_1"] = limits.first;
-    j["limite_2"] = limits.second;
+    j["limite_1"] = lim1;
+    j["limite_2"] = lim2;
     j["version"] = VERSION;
 
     std::ofstream o("limits.json");
@@ -362,13 +366,13 @@ int Device_t::runLimits() {
         oled_->setTextSize(1);
         oled_->setTextColor(WHITE);
         oled_->setCursor(0, 0);
-        oled_->print(limits.first > 0 ? "CALIBRADO" : "SIN LIMITE");
+        oled_->print(lim1 > 0 ? "CALIBRADO" : "SIN LIMITE");
         oled_->setCursor(0, 16);
         oled_->print("Limite 1: ");
-        oled_->print(limits.first);
+        oled_->print(lim1);
         oled_->setCursor(0, 28);
         oled_->print("Limite 2: ");
-        oled_->print(limits.second);
+        oled_->print(lim2);
         oled_->OLEDupdate();
     }
     return 0;

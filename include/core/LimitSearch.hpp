@@ -40,16 +40,28 @@ using LimitStatusCallback = void (*)(const char* phase, int steps, int limit1,
                                      int limit2);
 
 /**
- * @brief Busca los límites de carrera del motor con el sensor IR.
- * @details Avanza rápido (con rampa de arranque) hasta el primer tope; al
- * detectarlo invierte el sentido y busca el final de carrera opuesto; por
- * último retrocede y se aproxima despacio hasta el borde del sensor para
- * calibrar la posición.
+ * @brief Resultado de la calibración de topes, listo para arrancar una CNC.
+ */
+struct LimitSearchResult {
+    /** @brief Pasos desde el inicio de la búsqueda hasta el tope derecho. */
+    int right_steps = 0;
+    /** @brief Pasos entre el tope derecho y el izquierdo (recorrido útil). */
+    int left_steps = 0;
+    /** @brief true si se encontraron ambos topes y el eje quedó en el origen. */
+    bool ok = false;
+};
+
+/**
+ * @brief Calibra los topes derecho e izquierdo y deja el eje en el origen.
+ * @details Avanza rápido (con rampa de arranque) hasta el tope derecho; al
+ * detectarlo invierte el sentido y busca el tope izquierdo; aproxima despacio
+ * ambos bordes para calibrarlos y, por último, vuelve al tope derecho para
+ * dejar la máquina en un origen conocido (home), con el sensor libre.
  * @param config Velocidades de búsqueda y tope de pasos.
  * @param status Callback opcional para informar del avance (p. ej. a la OLED).
- * @return Par {pasos hasta el límite 1, pasos hasta el límite 2}.
+ * @return Tope derecho, recorrido útil hasta el izquierdo y estado final.
  */
-std::pair<int, int> find_limits(const LimitSearchConfig& config,
-                                LimitStatusCallback status = nullptr);
+LimitSearchResult find_limits(const LimitSearchConfig& config,
+                              LimitStatusCallback status = nullptr);
 
 #endif // LIMIT_SEARCH_HPP
