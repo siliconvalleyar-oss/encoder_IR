@@ -35,8 +35,6 @@
  */
 namespace Device {
     std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
-    std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
-
 /**
  * @class Device_t
  * @brief Encapsula el ciclo de vida y el funcionamiento de la pantalla OLED.
