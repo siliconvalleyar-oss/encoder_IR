@@ -49,5 +49,6 @@ int main(int argc, char* argv[]) {
     if (fillMode) {
         return device->fillWhite();
     }
+    
     return device->run(showVersion);
 }
