@@ -7,10 +7,8 @@
 #include <unistd.h>
 #include <iostream>
 
-// Callback de avance de find_limits(). Debe coincidir con el declarado en
-// include/core/Device_t.hpp (no se incluye aquí para no arrastrar la OLED).
-using LimitStatusCallback = void (*)(const char* phase, int steps, int limit1,
-                                     int limit2);
+// Configuración, callback y declaración de find_limits().
+#include "LimitSearch.hpp"
 
 // --- Modo simulación x86 (sin hardware RPi) ---
 // Cuando se compila con -DBCM2835_SIMULATION (ej. en compilación cruzada x86),
@@ -68,11 +66,10 @@ bool stepper_read_ir() {
 
 // Buscar límites de carrera (simulación). Misma interfaz y mismas fases que la
 // versión real para que Device_t pueda enlazar en ambos modos.
-std::pair<int, int> find_limits(int delay_us, int max_steps_search,
+std::pair<int, int> find_limits(const LimitSearchConfig& config,
                                 LimitStatusCallback status) {
     std::printf("=== Búsqueda de límites de carrera (simulación) ===\n");
-    (void)delay_us;
-    (void)max_steps_search;
+    (void)config;
     if (status) status("Avance", 0, 0, 0);
 
     // Fase 1: avance rápido hasta el primer tope.
@@ -164,13 +161,8 @@ static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Polo
 static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 static constexpr int STEPS_PER_REV = 200;
 
-// Búsqueda de límites: retardo corto = avance rápido; retardo largo =
-// aproximación fina para localizar el borde exacto del sensor.
-static constexpr int LIMIT_FAST_DELAY_US = 200;
-static constexpr int LIMIT_SLOW_DELAY_US = 1500;
 // Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
 // para no perder pasos al arrancar desde parado.
-static constexpr int LIMIT_START_DELAY_US = 1200;
 static constexpr int LIMIT_RAMP_DELTA_US = 25;
 // Cada cuántos pasos se informa del avance (evita saturar el bus I2C).
 static constexpr int LIMIT_STATUS_EVERY = 500;
@@ -270,11 +262,17 @@ int stepper_calibrate(int delay_us) {
 //   3. Retrocede despacio para salir del tope.
 //   4. Avanza despacio hasta el borde exacto del sensor (calibración fina).
 // Retorna par {pasos hasta el límite 1, pasos hasta el límite 2}.
-std::pair<int, int> find_limits(int delay_us, int max_steps_search,
+std::pair<int, int> find_limits(const LimitSearchConfig& config,
                                 LimitStatusCallback status) {
-    const int fast_delay = (delay_us > 0) ? delay_us : LIMIT_FAST_DELAY_US;
-    const int slow_delay = (fast_delay < LIMIT_SLOW_DELAY_US) ? LIMIT_SLOW_DELAY_US
-                                                             : fast_delay;
+    const int fast_delay = (config.fast_delay_us > 0) ? config.fast_delay_us
+                                                      : LimitSearchConfig{}.fast_delay_us;
+    const int slow_delay = (config.slow_delay_us > fast_delay)
+                               ? config.slow_delay_us
+                               : fast_delay;
+    const int start_delay = (config.start_delay_us > fast_delay)
+                                ? config.start_delay_us
+                                : fast_delay;
+    const int max_steps_search = (config.max_steps > 0) ? config.max_steps : 25000;
 
     std::printf("=== Búsqueda de límites de carrera ===\n");
     std::printf("Avance rápido: %d us/paso | Calibración fina: %d us/paso\n",
@@ -285,7 +283,7 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search,
     if (status) status("Avance", 0, 0, 0);
     int steps_to_limit1 = 0;
     bool found1 = false;
-    int delay = LIMIT_START_DELAY_US;
+    int delay = start_delay;
     while (steps_to_limit1 < max_steps_search) {
         stepper_step(delay);
         ++steps_to_limit1;
@@ -318,7 +316,7 @@ std::pair<int, int> find_limits(int delay_us, int max_steps_search,
     int steps_to_limit2 = 0;
     bool released = false;
     bool found2 = false;
-    delay = LIMIT_START_DELAY_US;
+    delay = start_delay;
     while (steps_to_limit2 < max_steps_search) {
         stepper_step(delay);
         ++steps_to_limit2;
@@ -403,7 +401,7 @@ void stepper_demo() {
 
     // Buscar límites de carrera
     std::printf("\n--- Búsqueda de límites de carrera ---\n");
-    auto [lim1, lim2] = find_limits(LIMIT_FAST_DELAY_US, 25000, nullptr);
+    auto [lim1, lim2] = find_limits(LimitSearchConfig{}, nullptr);
     std::printf("Límite 1: %d pasos, Límite 2: %d pasos\n", lim1, lim2);
 
     std::printf("--- Fin demo ---\n");

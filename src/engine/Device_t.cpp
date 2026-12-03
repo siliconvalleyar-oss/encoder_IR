@@ -98,6 +98,18 @@ void Device_t::setDisplayEvery(int steps) {
     display_every_ = steps;
 }
 
+void Device_t::setSlowDelayUs(int us) {
+    if (us < 200) us = 200;
+    if (us > 100000) us = 100000;
+    slow_delay_us_ = us;
+}
+
+void Device_t::setStartDelayUs(int us) {
+    if (us < 200) us = 200;
+    if (us > 100000) us = 100000;
+    start_delay_us_ = us;
+}
+
 // --- Método run principal ---
 int Device_t::run(bool showVersion) {
     if (showVersion) {
@@ -144,11 +156,12 @@ int Device_t::run(bool showVersion) {
     // Rampa de arranque y frenado: se sale de parado más despacio y se acelera
     // hasta el régimen; al detener se frena igual para no perder pasos.
     constexpr int RAMP_DELTA_US = 25;
-    const int START_DELAY_US = (STEP_DELAY_US > 2000) ? STEP_DELAY_US : 2000;
+    const int START_DELAY_US = (start_delay_us_ > STEP_DELAY_US) ? start_delay_us_
+                                                                : STEP_DELAY_US;
     int step_delay = START_DELAY_US;
 
-    std::printf("Paso: %d us | Refresco OLED cada %d pasos\n",
-                STEP_DELAY_US, DISPLAY_EVERY);
+    std::printf("Paso: %d us | Arranque: %d us | Refresco OLED cada %d pasos\n",
+                STEP_DELAY_US, START_DELAY_US, DISPLAY_EVERY);
 
     int steps = 0;           // pasos desde el último sensor
     int revolutions = 0;     // vueltas detectadas
@@ -242,9 +255,14 @@ int Device_t::runLimits() {
         return 1;
     }
 
+    LimitSearchConfig config;
+    config.fast_delay_us = step_delay_us_;
+    config.slow_delay_us = slow_delay_us_;
+    config.start_delay_us = start_delay_us_;
+
     g_limits_oled = hwReady_ ? oled_.get() : nullptr;
     const auto limits =
-        find_limits(step_delay_us_, 25000, g_limits_oled ? limitsStatus : nullptr);
+        find_limits(config, g_limits_oled ? limitsStatus : nullptr);
     g_limits_oled = nullptr;
 
     std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",

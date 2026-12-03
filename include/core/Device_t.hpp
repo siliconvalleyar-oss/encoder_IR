@@ -30,6 +30,10 @@
 #undef swap
 #endif
 
+// Parámetros y declaración de la búsqueda de límites (implementada en
+// StepperMotor.cpp).
+#include "LimitSearch.hpp"
+
 /**
  * @namespace Device
  * @brief Espacio de nombres que agrupa los componentes de alto nivel del dispositivo.
@@ -93,6 +97,18 @@ public:
     void setDisplayEvery(int steps);
 
     /**
+     * @brief Ajusta el retardo de la aproximación fina de calibración.
+     * @param us Microsegundos entre pasos (se limita a 200..100000).
+     */
+    void setSlowDelayUs(int us);
+
+    /**
+     * @brief Ajusta el retardo inicial de la rampa de arranque.
+     * @param us Microsegundos entre pasos (se limita a 200..100000).
+     */
+    void setStartDelayUs(int us);
+
+    /**
      * @brief Busca los límites de carrera mostrando el avance en la OLED.
      * @details Inicializa el motor y el display (si responde) y ejecuta
      * find_limits(), refrescando la pantalla con la fase, los pasos y los
@@ -139,35 +155,14 @@ private:
 
     /** @brief Pasos entre cada refresco de la OLED. */
     int display_every_ = 200;
+
+    /** @brief Retardo de la aproximación fina de calibración, en microsegundos. */
+    int slow_delay_us_ = 1500;
+
+    /** @brief Retardo inicial de la rampa de arranque, en microsegundos. */
+    int start_delay_us_ = 2000;
 };
 
 } // namespace Device
-
-// --- Control del motor paso a paso (implementado en StepperMotor.cpp) -------
-
-/**
- * @brief Notificación del avance de la búsqueda de límites.
- * @param phase Nombre de la fase en curso ("Avance", "Inverso", ...).
- * @param steps Pasos dados en la fase actual.
- * @param limit1 Pasos del límite 1 ya detectado (0 si aún no).
- * @param limit2 Pasos del límite 2 ya detectado (0 si aún no).
- */
-using LimitStatusCallback = void (*)(const char* phase, int steps, int limit1,
-                                     int limit2);
-
-/**
- * @brief Busca los límites de carrera del motor con el sensor IR.
- * @details Avanza rápido (con rampa de arranque) hasta el primer tope; al
- * detectarlo invierte el sentido y busca el final de carrera opuesto; por
- * último retrocede y se aproxima despacio hasta el borde del sensor para
- * calibrar la posición.
- * @param delay_us Retardo entre pasos durante la búsqueda rápida, en
- * microsegundos (0 usa el valor por defecto).
- * @param max_steps_search Máximo de pasos a probar en cada sentido.
- * @param status Callback opcional para informar del avance (p. ej. a la OLED).
- * @return Par {pasos hasta el límite 1, pasos hasta el límite 2}.
- */
-std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000,
-                                LimitStatusCallback status = nullptr);
 
 #endif // DEVICE_T_HPP

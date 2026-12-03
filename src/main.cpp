@@ -9,8 +9,9 @@
  *
  * Si se pasa el argumento --version, solo se muestra la versión sin tocar el
  * hardware. Con --limits se ejecuta la búsqueda de límites de carrera con el
- * motor y el sensor IR. --step-delay <us> y --refresh <pasos> permiten ajustar
- * sin recompilar el retardo entre pasos y el intervalo de refresco de la OLED.
+ * motor y el sensor IR. --step-delay <us>, --slow-delay <us>, --start-delay
+ * <us> y --refresh <pasos> permiten ajustar sin recompilar la velocidad, la
+ * calibración fina, la rampa de arranque y el refresco de la OLED.
  * La memoria se libera automáticamente al salir del main.
  *
  * Ejecución recomendada (necesita permisos de root para acceder a /dev/i2c-*):
@@ -38,12 +39,16 @@ int main(int argc, char* argv[]) {
     //   --version / -v    : solo muestra la versión y termina.
     //   --fill            : enciende toda la pantalla (validación visual blanca).
     //   --limits          : busca los límites de carrera con el sensor IR.
-    //   --step-delay <us> : retardo entre pasos del motor.
-    //   --refresh <pasos> : cada cuántos pasos se refresca la OLED.
+    //   --step-delay <us>  : retardo entre pasos del motor.
+    //   --slow-delay <us>  : retardo de la calibración fina.
+    //   --start-delay <us> : retardo inicial de la rampa de arranque.
+    //   --refresh <pasos>  : cada cuántos pasos se refresca la OLED.
     bool showVersion = false;
     bool fillMode = false;
     bool limitsMode = false;
     int stepDelayUs = 400;
+    int slowDelayUs = 1500;
+    int startDelayUs = 2000;
     int displayEvery = 200;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
@@ -54,6 +59,10 @@ int main(int argc, char* argv[]) {
             limitsMode = true;
         } else if (std::strcmp(argv[i], "--step-delay") == 0 && i + 1 < argc) {
             stepDelayUs = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--slow-delay") == 0 && i + 1 < argc) {
+            slowDelayUs = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--start-delay") == 0 && i + 1 < argc) {
+            startDelayUs = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--refresh") == 0 && i + 1 < argc) {
             displayEvery = std::atoi(argv[++i]);
         }
@@ -62,6 +71,8 @@ int main(int argc, char* argv[]) {
     // Crea el dispositivo (incluye la pantalla OLED) con memoria gestionada.
     auto device = std::make_unique<Device::Device_t>();
     device->setStepDelayUs(stepDelayUs);
+    device->setSlowDelayUs(slowDelayUs);
+    device->setStartDelayUs(startDelayUs);
     device->setDisplayEvery(displayEvery);
 
     // Búsqueda de límites: motor, sensor y estado en la OLED.
