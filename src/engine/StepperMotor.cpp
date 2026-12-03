@@ -17,6 +17,7 @@ static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;
 static constexpr int PIN_IR    = 4;
+static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
 bool stepper_motor_init() {
@@ -119,6 +120,7 @@ static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
 static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
+static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar el controlador bcm2835
 bool stepper_motor_init() {

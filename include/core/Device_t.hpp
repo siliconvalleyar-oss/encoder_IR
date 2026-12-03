@@ -34,6 +34,7 @@
  * @brief Espacio de nombres que agrupa los componentes de alto nivel del dispositivo.
  */
 namespace Device {
+    std::pair<int, int> find_limits(int delay_us, int max_steps_search = 25000);
 
 /**
  * @class Device_t

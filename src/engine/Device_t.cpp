@@ -115,6 +115,14 @@ int Device_t::run(bool showVersion) {
     std::printf("--- Fin bucle principal ---\n");
     std::printf("Total pasos dados: 5 (demo).\n");
 
+    // Buscar límites de carrera del motor paso a paso
+    // 25000 pasos a 1ms por paso = ~25 segundos por límite
+    std::printf("\n--- Búsqueda de límites de carrera ---\n");
+    auto [lim1, lim2] = find_limits(1000, 25000);
+    std::printf("Límite 1 activado después de %d pasos\n", lim1);
+    std::printf("Límite 2 activado después de %d pasos\n", lim2);
+    std::printf("--- Búsqueda completada ---\n");
+
     return 0;
 }
 
