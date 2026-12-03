@@ -81,6 +81,18 @@ public:
     int runDemo();
 
     /**
+     * @brief Ajusta el retardo entre pasos del motor.
+     * @param us Microsegundos entre pasos (se limita a 50..20000).
+     */
+    void setStepDelayUs(int us);
+
+    /**
+     * @brief Ajusta cada cuántos pasos se refresca la OLED.
+     * @param steps Pasos entre refrescos (se limita a 1..100000).
+     */
+    void setDisplayEvery(int steps);
+
+    /**
      * @brief Busca los límites de carrera mostrando el avance en la OLED.
      * @details Inicializa el motor y el display (si responde) y ejecuta
      * find_limits(), refrescando la pantalla con la fase, los pasos y los
@@ -121,6 +133,12 @@ private:
 
     /** @brief Indica si el display se inicializó (para apagado seguro en destructor). */
     bool hwReady_ = false;
+
+    /** @brief Retardo entre pasos del motor, en microsegundos. */
+    int step_delay_us_ = 400;
+
+    /** @brief Pasos entre cada refresco de la OLED. */
+    int display_every_ = 200;
 };
 
 } // namespace Device

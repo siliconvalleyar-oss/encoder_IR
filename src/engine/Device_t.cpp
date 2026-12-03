@@ -85,6 +85,19 @@ Device_t::~Device_t() {
     }
 }
 
+// --- Configuración en tiempo de ejecución ---
+void Device_t::setStepDelayUs(int us) {
+    if (us < 50) us = 50;
+    if (us > 20000) us = 20000;
+    step_delay_us_ = us;
+}
+
+void Device_t::setDisplayEvery(int steps) {
+    if (steps < 1) steps = 1;
+    if (steps > 100000) steps = 100000;
+    display_every_ = steps;
+}
+
 // --- Método run principal ---
 int Device_t::run(bool showVersion) {
     if (showVersion) {
@@ -119,20 +132,23 @@ int Device_t::run(bool showVersion) {
     std::printf("Cada flanco de subida del sensor cierra una vuelta.\n");
     std::printf("Presione Ctrl+C para detener.\n\n");
 
-    // 400 us por paso = 2500 pasos/s. El sensor se lee una vez por paso, así
-    // que la bandera debe cubrir al menos un paso frente al sensor (con 200
-    // pasos/vuelta, 1,8 grados); si no, se perderían flancos.
-    constexpr int STEP_DELAY_US = 400;
+    // Valores configurables con --step-delay y --refresh. El sensor se lee una
+    // vez por paso, así que la bandera debe cubrir al menos un paso frente al
+    // sensor (con 200 pasos/vuelta, 1,8 grados) para no perder flancos.
+    const int STEP_DELAY_US = step_delay_us_;
     // Cada refresco de la OLED envía 1024 bytes por I2C y bloquea el bucle
-    // unos 25 ms, así que se actualiza cada 200 pasos para no frenar el motor.
-    constexpr int DISPLAY_EVERY = 200;
+    // ~25 ms, así que conviene espaciarlo para no frenar el motor.
+    const int DISPLAY_EVERY = display_every_;
     // Desfase admitido entre vueltas por el muestreo (un paso arriba o abajo).
     constexpr int REV_STEPS_TOLERANCE = 1;
     // Rampa de arranque y frenado: se sale de parado más despacio y se acelera
     // hasta el régimen; al detener se frena igual para no perder pasos.
-    constexpr int START_DELAY_US = 2000;
     constexpr int RAMP_DELTA_US = 25;
+    const int START_DELAY_US = (STEP_DELAY_US > 2000) ? STEP_DELAY_US : 2000;
     int step_delay = START_DELAY_US;
+
+    std::printf("Paso: %d us | Refresco OLED cada %d pasos\n",
+                STEP_DELAY_US, DISPLAY_EVERY);
 
     int steps = 0;           // pasos desde el último sensor
     int revolutions = 0;     // vueltas detectadas
@@ -228,7 +244,7 @@ int Device_t::runLimits() {
 
     g_limits_oled = hwReady_ ? oled_.get() : nullptr;
     const auto limits =
-        find_limits(200, 25000, g_limits_oled ? limitsStatus : nullptr);
+        find_limits(step_delay_us_, 25000, g_limits_oled ? limitsStatus : nullptr);
     g_limits_oled = nullptr;
 
     std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n",
