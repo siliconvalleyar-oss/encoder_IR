@@ -33,6 +33,8 @@ bool stepper_motor_init() {
 
 // Cerrar controlador (simulación)
 void stepper_motor_close() {
+    // Deshabilitar motor: poner EN en HIGH (segundo configuracion A4988)
+    // En simulación, solo registramos el action
     std::printf("[sim] bcm2835_close simulado\n");
 }
 
