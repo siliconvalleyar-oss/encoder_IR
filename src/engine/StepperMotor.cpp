@@ -153,7 +153,45 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     std::printf("Límite 2 (GPIO13) detectado a %d pasos (rápido).\n", steps_to_limit2);
     if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
 
-    // --- Fase 3: retroceso lento para salir del tope ---
+    // --- Fase 3: inverter dirección y buscar GPIO4 (regreso al ciclo completo),
+    //         con hysteresis: no prestar atención a GPIO13 mientras buscamos GPIO4
+    stepper_set_direction(true);
+    int steps_to_limit3 = 0;
+    bool found3 = false;
+    delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
+
+    // Hysteresis: g_last_activated ya está en 2 (GPIO13), así que ignoramos GPIO13
+    // mientras buscamos GPIO4. La lógica de released ya se encarga de no repetir.
+    while (steps_to_limit3 < max_steps_search && !found3) {
+        stepper_step(delay);
+        ++steps_to_limit3;
+        if (delay > config.fast_delay_us) {
+            delay -= 25;
+            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        }
+        // Ignorar GPIO13 si fue el último activado (hysteresis)
+        // y detectar GPIO4
+        if (stepper_read_ir()) {     // sensor GPIO 4 activo HIGH
+            found3 = true;
+            break;
+        }
+        // Actualizar released para hysteresis hacia atrás
+        released = !stepper_read_ir();
+        if (status && (steps_to_limit3 % 500) == 0) {
+            status("Retorno buscando GPIO4", steps_to_limit3, 0, 0);
+        }
+    }
+
+    if (!found3) {
+        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO13.\n",
+                    max_steps_search);
+    } else {
+        std::printf("GPIO4 re-detectado en el retorno tras %d pasos.\n", steps_to_limit3);
+    }
+
+    if (status) status("Retorno", steps_to_limit3, steps_to_limit1, steps_to_limit2);
+
+    // --- Fase 4: retroceso lento para salir del tope ---
     stepper_set_direction(true);
     int backoff_steps = 0;
     while (backoff_steps < max_steps_search && stepper_read_ir()) {
@@ -177,7 +215,9 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     std::printf("=== Búsqueda completada ===\n");
 
     LimitSearchResult result;
-    result.right_steps = steps_to_limit1;  // GPIO4 es el "derecho"
+    // right_steps: GPIO4 (fase 1 y fase 3 de regreso)
+    // left_steps: GPIO13 (fase 2)
+    result.right_steps = steps_to_limit3 > 0 ? steps_to_limit3 : steps_to_limit1;
     result.left_steps  = steps_to_limit2;  // GPIO13 es el "izquierdo"
     result.ok = true;
     return result;
