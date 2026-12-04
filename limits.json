@@ -1,10 +1,10 @@
 {
     "calibrado": true,
-    "limite_1": 1,
+    "limite_1": 25000,
     "limite_2": 1,
     "origen": "derecho",
     "recorrido": 1,
-    "tope_derecho": 1,
+    "tope_derecho": 25000,
     "tope_izquierdo": 1,
     "version": "1.0.0"
 }

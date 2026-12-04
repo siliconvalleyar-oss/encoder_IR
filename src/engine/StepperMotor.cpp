@@ -22,7 +22,7 @@ static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;
 static constexpr int PIN_IR    = 4;
-static constexpr int PIN_LIMIT13 = 13;
+static constexpr int PIN_LIMIT13 = 19;  // GPIO19 en lugar de GPIO19
 static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
@@ -82,7 +82,7 @@ bool stepper_read_limit13() {
 // detecta el flanco de subida en GPIO 13, luego calibra y returns.
 LimitSearchResult find_limits(const LimitSearchConfig& config,
                               LimitStatusCallback status) {
-    std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO13 ===\n");
+    std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO19 ===\n");
     (void)config;
     if (status) status("Avance", 0, 0, 0);
 
@@ -131,7 +131,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
             delay -= 25;
             if (delay < config.fast_delay_us) delay = config.fast_delay_us;
         }
-        // Lógica: HIGH = objeto pasando; para GPIO13 invertimos la lectura
+        // Lógica: HIGH = objeto pasando; para GPIO19 invertimos la lectura
         // para que el test de simulación sea coherente con "mismo sentido"
         if (stepper_read_limit13()) {  // sensor GPIO 13 activo HIGH
             found2 = true;
@@ -145,22 +145,22 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         }
     }
     if (!found2) {
-        std::printf("No se encontró el límite GPIO13 en %d pasos; motor detenido.\n",
+        std::printf("No se encontró el límite GPIO19 en %d pasos; motor detenido.\n",
                     max_steps_search);
         LimitSearchResult r{steps_to_limit1, 0, false};
         return r;
     }
-    std::printf("Límite 2 (GPIO13) detectado a %d pasos (rápido).\n", steps_to_limit2);
+    std::printf("Límite 2 (GPIO19) detectado a %d pasos (rápido).\n", steps_to_limit2);
     if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
 
     // --- Fase 3: inverter dirección y buscar GPIO4 (regreso al ciclo completo),
-    //         con hysteresis: no prestar atención a GPIO13 mientras buscamos GPIO4
+    //         con hysteresis: no prestar atención a GPIO19 mientras buscamos GPIO4
     stepper_set_direction(true);
     int steps_to_limit3 = 0;
     bool found3 = false;
     delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
 
-    // Hysteresis: g_last_activated ya está en 2 (GPIO13), así que ignoramos GPIO13
+    // Hysteresis: g_last_activated ya está en 2 (GPIO19), así que ignoramos GPIO19
     // mientras buscamos GPIO4. La lógica de released ya se encarga de no repetir.
     while (steps_to_limit3 < max_steps_search && !found3) {
         stepper_step(delay);
@@ -169,7 +169,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
             delay -= 25;
             if (delay < config.fast_delay_us) delay = config.fast_delay_us;
         }
-        // Ignorar GPIO13 si fue el último activado (hysteresis)
+        // Ignorar GPIO19 si fue el último activado (hysteresis)
         // y detectar GPIO4
         if (stepper_read_ir()) {     // sensor GPIO 4 activo HIGH
             found3 = true;
@@ -183,7 +183,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     }
 
     if (!found3) {
-        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO13.\n",
+        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO19.\n",
                     max_steps_search);
     } else {
         std::printf("GPIO4 re-detectado en el retorno tras %d pasos.\n", steps_to_limit3);
@@ -216,9 +216,9 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
 
     LimitSearchResult result;
     // right_steps: GPIO4 (fase 1 y fase 3 de regreso)
-    // left_steps: GPIO13 (fase 2)
+    // left_steps: GPIO19 (fase 2)
     result.right_steps = steps_to_limit3 > 0 ? steps_to_limit3 : steps_to_limit1;
-    result.left_steps  = steps_to_limit2;  // GPIO13 es el "izquierdo"
+    result.left_steps  = steps_to_limit2;  // GPIO19 es el "izquierdo"
     result.ok = true;
     return result;
 }
