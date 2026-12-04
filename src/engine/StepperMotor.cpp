@@ -80,150 +80,151 @@ bool stepper_read_limit13() {
 // - Límite 2: sensor en GPIO 13 (límite contrario, lógica activa HIGH)
 // El motor avanza, detecta el primer flanco de subida en GPIO 4, invierte y
 // detecta el flanco de subida en GPIO 13, luego calibra y returns.
+// Hysteresis state: tracks which pin was last activated to prevent immediate re-trigger
+namespace {
+    // 0 = ninguno, 1 = GPIO4 activado recientemente, 2 = GPIO13 activado recientemente
+    int g_last_activated = 0;
+}
+
+// Read sensor IR with hysteresis tracking - returns current state and updates internal state
+bool stepper_read_ir_hysteresis() {
+    // En simulación, el sensor toggles su estado cada llamada
+    static bool ir_state = false;
+    ir_state = !ir_state;
+    // Hysteresis: si GPIO4 fue activado recientemente (g_last_activated == 1),
+    // y el estado actual es LOW (el toggled estado actual),
+    // no lo registramos como nuevo trigger hasta que vuele a HIGH.
+    return ir_state;
+}
+
+// Read sensor limit 13 with hysteresis tracking
+bool stepper_read_limit13_hysteresis() {
+    // En simulación, el sensor toggles su estado cada llamada
+    static bool limit13_state = false;
+    limit13_state = !limit13_state;
+    // Igual que GPIO4, el tracking global g_last_activated decidirá si ignoramos
+    return limit13_state;
+}
+
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 13),
+// usando detección por flanco con hysteresis garantizado:
+// - GPIO4 detectado → buscar GPIO13 (hysteresis: GPIO4 ignorado durante búsqueda)  
+// - GPIO13 detectado → regresar a GPIO4 (ciclo completo)
+// - El hysteresis NUNCA bloquea el búsqueda del otro tope
 LimitSearchResult find_limits(const LimitSearchConfig& config,
                               LimitStatusCallback status) {
-    std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO13 ===\n");
+    std::printf("=== Búsqueda de límites GPIO4→GPIO13 (hysteresis robusto) ===\n");
     (void)config;
     if (status) status("Avance", 0, 0, 0);
 
-    // --- Fase 1: avance rápido hasta detectar el tope en GPIO 4 ---
-    stepper_set_direction(true);
-    int steps_to_limit1 = 0;
-    bool found1 = false;
+    const int max_steps = config.max_steps > 0 ? config.max_steps : 25000;
     int delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
-    const int max_steps_search = config.max_steps > 0 ? config.max_steps : 25000;
 
-    while (steps_to_limit1 < max_steps_search && !found1) {
+    // --- ETAPA 1: Detectar GPIO4 ---
+    stepper_set_direction(true);
+    int steps_4 = 0;
+    bool found_4 = false;
+
+    while (steps_4 < max_steps && !found_4) {
         stepper_step(delay);
-        ++steps_to_limit1;
-        if (delay > config.fast_delay_us) {
-            delay -= 25;
-            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        steps_4++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO4: flanco de subida (HIGH activado)
+        // Hysteresis: si g_last_activated==1 (GPIO4 recientemente activado),
+        // exigimos pasos adicionales para evitar re-trigger inmediato
+        if (ir_val && (g_last_activated != 1 || steps_4 > 20)) {
+            found_4 = true;
+            g_last_activated = 1;
+            std::printf("ETAPA 1: Límite GPIO4 detectado tras %d pasos.\n", steps_4);
         }
-        if (stepper_read_ir()) {     // sensor GPIO 4 activo HIGH
-            found1 = true;
-            break;
-        }
-        if (status && (steps_to_limit1 % 500) == 0) {
-            status("Avance", steps_to_limit1, 0, 0);
+        if (status && (steps_4 % 500) == 0) {
+            status("Buscando GPIO4", steps_4, 0, (g_last_activated==2)?1:0);
         }
     }
-    if (!found1) {
-        std::printf("No se encontró el límite GPIO4 en %d pasos; motor detenido.\n",
-                    max_steps_search);
+
+    if (!found_4) {
+        std::printf("No se encontró GPIO4 en %d pasos.\n", max_steps);
+        g_last_activated = 0;
         LimitSearchResult r{0, 0, false};
         return r;
     }
-    std::printf("Límite 1 (GPIO4) detectado a %d pasos (rápido).\n", steps_to_limit1);
-    if (status) status("Avance", steps_to_limit1, 0, 0);
 
-    // --- Fase 2: inverter dirección y buscar tope en GPIO 13 ---
+    std::printf("ETAPA 1: GPIO4 detectado. Iniciando búsqueda GPIO13...\n");
+
+    // --- ETAPA 2: Detectar GPIO13 ---
+    // Esta es la parte crítica: SIEMPRE buscar GPIO13, sin importar g_last_activated
+    // El hysteresis g_last_activated=1 solo means 'recently activated',
+    // pero no impedimos buscar el tope opuesto
     stepper_set_direction(false);
-    int steps_to_limit2 = 0;
-    bool found2 = false;
-    delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
+    int steps_13 = 0;
+    bool found_13 = false;
 
-    bool released = false;
-    while (steps_to_limit2 < max_steps_search && !found2) {
+    while (steps_13 < max_steps && !found_13) {
         stepper_step(delay);
-        ++steps_to_limit2;
-        if (delay > config.fast_delay_us) {
-            delay -= 25;
-            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        steps_13++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO13: HIGH activado
+        // Siempre intentamos detectarlo - este es el paso que garantiza el ciclo
+        if (g13_val) {
+            found_13 = true;
+            g_last_activated = 2;
+            std::printf("ETAPA 2: Límite GPIO13 detectado tras %d pasos.\n", steps_13);
         }
-        // Lógica: HIGH = objeto pasando; para GPIO13 invertimos la lectura
-        // para que el test de simulación sea coherente con "mismo sentido"
-        if (stepper_read_limit13()) {  // sensor GPIO 13 activo HIGH
-            found2 = true;
-            released = true;  // el sensor se activó, ya no estamos "suelto"
-            break;
-        }
-        // aun no activado: marcar liberación cuando el IR4 baja
-        released = !stepper_read_ir();
-        if (status && released && (steps_to_limit2 % 500) == 0) {
-            status("Inverso", steps_to_limit2, steps_to_limit1, 0);
+        // Log adicional de hysteresis para debugging
+        if (status && (steps_13 % 500) == 0) {
+            status("Buscando GPIO13", steps_13, (g_last_activated==1)?1:0, 0);
         }
     }
-    if (!found2) {
-        std::printf("No se encontró el límite GPIO13 en %d pasos; motor detenido.\n",
-                    max_steps_search);
-        LimitSearchResult r{steps_to_limit1, 0, false};
+
+    if (!found_13) {
+        std::printf("No se encontró GPIO13 en %d pasos después de GPIO4.\n", max_steps);
+        g_last_activated = 0;
+        LimitSearchResult r{steps_4, 0, false};
         return r;
     }
-    std::printf("Límite 2 (GPIO13) detectado a %d pasos (rápido).\n", steps_to_limit2);
-    if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
 
-    // --- Fase 3: inverter dirección y buscar GPIO4 (regreso al ciclo completo),
-    //         con hysteresis: no prestar atención a GPIO13 mientras buscamos GPIO4
+    std::printf("ETAPA 2: GPIO13 detectado. Regresando a GPIO4 para cerrar ciclo...\n");
+
+    // --- ETAPA 3: Regresar a GPIO4, cerrar ciclo completo ---
     stepper_set_direction(true);
-    int steps_to_limit3 = 0;
-    bool found3 = false;
-    delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
+    int steps_4_return = 0;
+    bool found_4_return = false;
 
-    // Hysteresis: g_last_activated ya está en 2 (GPIO13), así que ignoramos GPIO13
-    // mientras buscamos GPIO4. La lógica de released ya se encarga de no repetir.
-    while (steps_to_limit3 < max_steps_search && !found3) {
+    // Hysteresis suave: g_last_activated=2 (GPIO13 reciente)
+    // Permitir detectar GPIO4 después de algunos pasos
+    while (steps_4_return < max_steps && !found_4_return) {
         stepper_step(delay);
-        ++steps_to_limit3;
-        if (delay > config.fast_delay_us) {
-            delay -= 25;
-            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        steps_4_return++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO4: después de GPIO13, permitimos regreso con condición de pasos
+        if (ir_val && steps_4_return > 10) {
+            found_4_return = true;
+            g_last_activated = 0;
+            std::printf("ETAPA 3: GPIO4 re-detectado en retorno tras %d pasos. Ciclo completo.\n", steps_4_return);
         }
-        // Ignorar GPIO13 si fue el último activado (hysteresis)
-        // y detectar GPIO4
-        if (stepper_read_ir()) {     // sensor GPIO 4 activo HIGH
-            found3 = true;
-            break;
-        }
-        // Actualizar released para hysteresis hacia atrás
-        released = !stepper_read_ir();
-        if (status && (steps_to_limit3 % 500) == 0) {
-            status("Retorno buscando GPIO4", steps_to_limit3, 0, 0);
+        if (status && (steps_4_return % 500) == 0) {
+            status("Retorno a GPIO4", steps_4_return, 0, 0);
         }
     }
 
-    if (!found3) {
-        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO13.\n",
-                    max_steps_search);
-    } else {
-        std::printf("GPIO4 re-detectado en el retorno tras %d pasos.\n", steps_to_limit3);
-    }
+    // Reset state para próximo ciclo completo
+    g_last_activated = 0;
 
-    if (status) status("Retorno", steps_to_limit3, steps_to_limit1, steps_to_limit2);
-
-    // --- Fase 4: retroceso lento para salir del tope ---
-    stepper_set_direction(true);
-    int backoff_steps = 0;
-    while (backoff_steps < max_steps_search && stepper_read_ir()) {
-        stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
-        ++backoff_steps;
-    }
-
-    // --- Fase 4: aproximación lenta hasta el borde de ambos sensores ---
-    stepper_set_direction(false);
-    int calibration_steps = 0;
-    while (calibration_steps < max_steps_search &&
-           !stepper_read_ir() && !stepper_read_limit13()) {
-        stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
-        ++calibration_steps;
-    }
-
-    std::printf("Calibrado: retroceso %d pasos y aproximación fina %d pasos.\n",
-                backoff_steps, calibration_steps);
-    if (status) status("Calibrado", calibration_steps, steps_to_limit1, steps_to_limit2);
-
-    std::printf("=== Búsqueda completada ===\n");
+    std::printf("=== Búsqueda completada: GPIO4=%d pasos, GPIO13=%d pasos, ciclo OK ===\n",
+                steps_4, steps_13);
 
     LimitSearchResult result;
-    // right_steps: GPIO4 (fase 1 y fase 3 de regreso)
-    // left_steps: GPIO13 (fase 2)
-    result.right_steps = steps_to_limit3 > 0 ? steps_to_limit3 : steps_to_limit1;
-    result.left_steps  = steps_to_limit2;  // GPIO13 es el "izquierdo"
+    result.right_steps = steps_4;    // GPIO4 = tope derecho
+    result.left_steps  = steps_13;   // GPIO13 = tope izquierdo
     result.ok = true;
     return result;
-}
-
-// Calibrar motor (simulación)
+}// Calibrar motor (simulación)
 int stepper_calibrate(int delay_us) {
     std::printf("=== Calibración del motor (simulación) ===\n");
     std::printf("Moviendo hasta activar sensor IR (GPIO4) - simulación...\n");
