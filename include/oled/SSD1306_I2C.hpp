@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 /**
  * @namespace SSD1306LinuxI2C
@@ -49,6 +50,19 @@ bool i2c_set_address(int fd, uint8_t address);
  * @return true si el dispositivo respondió (ACK).
  */
 bool i2c_write_byte(int fd, uint8_t value, uint8_t cmd);
+
+/**
+ * @brief Escribe un bloque de datos con un solo byte de control.
+ * @details Envía un byte de control y a continuación los datos en escrituras
+ * grandes (en lugar de una escritura por byte), lo que reduce de forma drástica
+ * el tiempo de volcado del framebuffer de la OLED.
+ * @param fd Descriptor del adaptador.
+ * @param control Byte de control (0x00 comando, 0x40 datos).
+ * @param data Datos a enviar.
+ * @param len Cantidad de bytes de datos.
+ * @return true si todas las escrituras se completaron.
+ */
+bool i2c_write_block(int fd, uint8_t control, const uint8_t* data, size_t len);
 
 /**
  * @brief Cierra el adaptador I2C.

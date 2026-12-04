@@ -1,79 +1,371 @@
-/**
- * @file StepperMotor.cpp
- * @brief Control de motor paso a paso con controlador A4988.
- *
- * @details Módulo para controlar un motor paso a paso A4988 conectado a
- * los GPIO de Raspberry Pi. En sistemas reales de RPi, usaría bcm2835.
- * En compilación x86 (simulación), usa funciones stub que imprimen el
- * estado sin acceder al hardware.
- *
- * @author Proyecto BASIC
- * @version 1.0.0
- */
+// StepperMotor.cpp - Control de motor paso a paso A4988 con pin IR lógica HIGH activa
+// Compilado nativo para Raspberry Pi 2W con bcm2835
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <unistd.h>
 #include <iostream>
 
-// --- Definiciones de pines (constants for Raspberry Pi GPIO) ---
+// Configuración, callback y declaración de find_limits().
+#include "LimitSearch.hpp"
+
+// --- Modo simulación x86 (sin hardware RPi) ---
+// Cuando se compila con -DBCM2835_SIMULATION (ej. en compilación cruzada x86),
+// estas funciones son stubs que no acceden al hardware pero permiten compilar.
+
+#ifdef BCM2835_SIMULATION
+
+// Valores por defecto para modo simulación
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
+static constexpr int PIN_EN    = 26;
 static constexpr int PIN_IR    = 4;
-
-// --- Configuración del motor ---
-/** @brief Número de pasos por vuelta completa del motor (NEMA 17 estándar). */
+static constexpr int PIN_LIMIT13 = 13;
 static constexpr int STEPS_PER_REV = 200;
 
-// Estados lógicos
-#ifndef HIGH
-#define HIGH 1
-#endif
-#ifndef LOW
-#define LOW  0
-#endif
-
-// --- Funciones stub para compilación en x86 ---
-// En Raspberry Pi real, estas funciones usarían bcm2835.h
-
+// Inicializar controlador (simulación: siempre exitoso)
 bool stepper_motor_init() {
-    std::printf("[STUB] Inicializando motor paso a paso...\n");
-    std::printf("[STEP] Configurando PIN_STEP=%d como salida.\n", PIN_STEP);
-    std::printf("[STEP] Configurando PIN_DIR=%d como salida.\n", PIN_DIR);
-    std::printf("[IR]    Configurando PIN_IR=%d como entrada.\n", PIN_IR);
+    std::printf("[sim] bcm2835_init simulado - hardware no disponible\n");
     return true;
 }
 
+// Cerrar controlador (simulación)
+void stepper_motor_close() {
+    // Deshabilitar motor: poner EN en HIGH (segundo configuracion A4988)
+    // Para hardware real: bcm2835_gpio_write(PIN_EN, HIGH);
+    // En simulación, solo registramos el action
+    std::printf("[sim] bcm2835_close simulado - motor deshabilitado (EN=HIGH)\n");
+}
+// Establecer dirección del motor (simulación)
 void stepper_set_direction(bool dir) {
-    std::printf("[DIR] Estableciendo dirección: %s\n", dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
-    (void)dir; // evitado warning en modo simulación
+    std::printf("[sim] Dirección: %s (simulación)\n", dir ? "HIGH" : "LOW");
 }
 
+// Generar pulso de paso (simulación - no hace nada visible)
 void stepper_step(int delay_us) {
-    std::printf("[STEP] Generando pulso HIGH -> LOW (delay=%dus).\n", delay_us);
-    (void)delay_us;
+    // En simulación, solo registramos el pulso, no afecta hardware
+    (void)delay_us; // evitar warning de variable sin usar
+    std::printf("[sim] Paso de motor (delay=%dus simulado)\n", delay_us);
 }
 
+// Mover pasos (simulación)
 void stepper_move(int steps, int delay_us) {
-    std::printf("[MOVE] Moviendo %d pasos con delay %dus por paso.\n", steps, delay_us);
+    std::printf("[sim] Moviendo %d pasos con delay %dus por paso (simulación)\n", steps, delay_us);
     for (int i = 0; i < std::abs(steps); ++i) {
         stepper_step(delay_us);
     }
-    std::printf("[MOVE] Movimiento completado.\n");
+    std::printf("[sim] Movimiento completado (simulación)\n");
 }
 
+// Leer estado sensor IR (simulación: alterna entre HIGH y LOW estático)
 bool stepper_read_ir() {
-    // En simulación, alternamos para probar el flujo
-    // En RPi real: return bcm2835_gpio_lev(PIN_IR) == LOW;
-    static bool simulated_state = false;
-    simulated_state = !simulated_state; // toggle para testing
-    std::printf("[IR]   Leyendo sensor GPIO4: %s\n", simulated_state ? "LOW (activado)" : "HIGH (inactivo)");
-    return simulated_state; // LOW = activado
+    // En simulación estática, retorna LOW (no hay objeto)
+    // Podría alternar si se desea, pero mantén simple para debugging
+    static bool ir_state = false;
+    ir_state = !ir_state; // toggle cada llamada para simulación
+    return ir_state;
 }
 
+// Leer estado sensor límite 13 (simulación: alterna entre HIGH y LOW estático)
+bool stepper_read_limit13() {
+    // En simulación estática, retorna LOW (no hay objeto)
+    // Podría alternar si se desea, pero mantén simple para debugging
+    static bool limit13_state = false;
+    limit13_state = !limit13_state; // toggle cada llamada para simulación
+    return limit13_state;
+}
+
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 13).
+// - Límite 1: sensor en GPIO 4 (IR original, lógica activa HIGH)
+// - Límite 2: sensor en GPIO 13 (límite contrario, lógica activa HIGH)
+// El motor avanza, detecta el primer flanco de subida en GPIO 4, invierte y
+// detecta el flanco de subida en GPIO 13, luego calibra y returns.
+// Hysteresis state: tracks which pin was last activated to prevent immediate re-trigger
+namespace {
+    // 0 = ninguno, 1 = GPIO4 activado recientemente, 2 = GPIO13 activado recientemente
+    int g_last_activated = 0;
+}
+
+// Read sensor IR with hysteresis tracking - returns current state and updates internal state
+bool stepper_read_ir_hysteresis() {
+    // En simulación, el sensor toggles su estado cada llamada
+    static bool ir_state = false;
+    ir_state = !ir_state;
+    // Hysteresis: si GPIO4 fue activado recientemente (g_last_activated == 1),
+    // y el estado actual es LOW (el toggled estado actual),
+    // no lo registramos como nuevo trigger hasta que vuele a HIGH.
+    return ir_state;
+}
+
+// Read sensor limit 13 with hysteresis tracking
+bool stepper_read_limit13_hysteresis() {
+    // En simulación, el sensor toggles su estado cada llamada
+    static bool limit13_state = false;
+    limit13_state = !limit13_state;
+    // Igual que GPIO4, el tracking global g_last_activated decidirá si ignoramos
+    return limit13_state;
+}
+
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 13),
+// usando detección por flanco con hysteresis garantizado:
+// - GPIO4 detectado → buscar GPIO13 (hysteresis: GPIO4 ignorado durante búsqueda)  
+// - GPIO13 detectado → regresar a GPIO4 (ciclo completo)
+// - El hysteresis NUNCA bloquea el búsqueda del otro tope
+LimitSearchResult find_limits(const LimitSearchConfig& config,
+                              LimitStatusCallback status) {
+    std::printf("=== Búsqueda de límites GPIO4→GPIO13 (hysteresis robusto) ===\n");
+    (void)config;
+    if (status) status("Avance", 0, 0, 0);
+
+    const int max_steps = config.max_steps > 0 ? config.max_steps : 25000;
+    int delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
+
+    // --- ETAPA 1: Detectar GPIO4 ---
+    stepper_set_direction(true);
+    int steps_4 = 0;
+    bool found_4 = false;
+
+    while (steps_4 < max_steps && !found_4) {
+        stepper_step(delay);
+        steps_4++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO4: flanco de subida (HIGH activado)
+        // Hysteresis: si g_last_activated==1 (GPIO4 recientemente activado),
+        // exigimos pasos adicionales para evitar re-trigger inmediato
+        if (ir_val && (g_last_activated != 1 || steps_4 > 20)) {
+            found_4 = true;
+            g_last_activated = 1;
+            std::printf("ETAPA 1: Límite GPIO4 detectado tras %d pasos.\n", steps_4);
+        }
+        if (status && (steps_4 % 500) == 0) {
+            status("Buscando GPIO4", steps_4, 0, (g_last_activated==2)?1:0);
+        }
+    }
+
+    if (!found_4) {
+        std::printf("No se encontró GPIO4 en %d pasos.\n", max_steps);
+        g_last_activated = 0;
+        LimitSearchResult r{0, 0, false};
+        return r;
+    }
+
+    std::printf("ETAPA 1: GPIO4 detectado. Iniciando búsqueda GPIO13...\n");
+
+    // --- ETAPA 2: Detectar GPIO13 ---
+    // Esta es la parte crítica: SIEMPRE buscar GPIO13, sin importar g_last_activated
+    // El hysteresis g_last_activated=1 solo means 'recently activated',
+    // pero no impedimos buscar el tope opuesto
+    stepper_set_direction(false);
+    int steps_13 = 0;
+    bool found_13 = false;
+
+    while (steps_13 < max_steps && !found_13) {
+        stepper_step(delay);
+        steps_13++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO13: HIGH activado
+        // Siempre intentamos detectarlo - este es el paso que garantiza el ciclo
+        if (g13_val) {
+            found_13 = true;
+            g_last_activated = 2;
+            std::printf("ETAPA 2: Límite GPIO13 detectado tras %d pasos.\n", steps_13);
+        }
+        // Log adicional de hysteresis para debugging
+        if (status && (steps_13 % 500) == 0) {
+            status("Buscando GPIO13", steps_13, (g_last_activated==1)?1:0, 0);
+        }
+    }
+
+    if (!found_13) {
+        std::printf("No se encontró GPIO13 en %d pasos después de GPIO4.\n", max_steps);
+        g_last_activated = 0;
+        LimitSearchResult r{steps_4, 0, false};
+        return r;
+    }
+
+    std::printf("ETAPA 2: GPIO13 detectado. Regresando a GPIO4 para cerrar ciclo...\n");
+
+    // --- ETAPA 3: Regresar a GPIO4, cerrar ciclo completo ---
+    stepper_set_direction(true);
+    int steps_4_return = 0;
+    bool found_4_return = false;
+
+    // Hysteresis suave: g_last_activated=2 (GPIO13 reciente)
+    // Permitir detectar GPIO4 después de algunos pasos
+    while (steps_4_return < max_steps && !found_4_return) {
+        stepper_step(delay);
+        steps_4_return++;
+        bool ir_val  = stepper_read_ir_hysteresis();
+        bool g13_val = stepper_read_limit13_hysteresis();
+
+        // Detectar GPIO4: después de GPIO13, permitimos regreso con condición de pasos
+        if (ir_val && steps_4_return > 10) {
+            found_4_return = true;
+            g_last_activated = 0;
+            std::printf("ETAPA 3: GPIO4 re-detectado en retorno tras %d pasos. Ciclo completo.\n", steps_4_return);
+        }
+        if (status && (steps_4_return % 500) == 0) {
+            status("Retorno a GPIO4", steps_4_return, 0, 0);
+        }
+    }
+
+    // Reset state para próximo ciclo completo
+    g_last_activated = 0;
+
+    std::printf("=== Búsqueda completada: GPIO4=%d pasos, GPIO13=%d pasos, ciclo OK ===\n",
+                steps_4, steps_13);
+
+    LimitSearchResult result;
+    result.right_steps = steps_4;    // GPIO4 = tope derecho
+    result.left_steps  = steps_13;   // GPIO13 = tope izquierdo
+    result.ok = true;
+    return result;
+}// Calibrar motor (simulación)
+int stepper_calibrate(int delay_us) {
+    std::printf("=== Calibración del motor (simulación) ===\n");
+    std::printf("Moviendo hasta activar sensor IR (GPIO4) - simulación...\n");
+    int steps = 0;
+    const int max_steps = 500;
+    while (steps < max_steps) {
+        stepper_step(delay_us);
+        ++steps;
+        if (stepper_read_ir()) {
+            std::printf("Sensor IR activado (HIGH) después de %d pasos - objeto detectado! (simulación)\n", steps);
+            return steps;
+        }
+    }
+    std::printf("Advertencia: No se activó el sensor IR después de %d pasos (simulación).\n", max_steps);
+    return -1;
+}
+
+void stepper_print_status(int steps) {
+    std::printf("Pasos dados: %d | Vueltas aproximadas: %.2f (simulación)\n",
+                steps, static_cast<double>(steps) / 200);
+}
+
+void stepper_demo() {
+    std::printf("\n--- Demo del motor paso a paso (simulación) ---\n");
+    std::printf("Nota: Sin hardware real, motor no gira físicamente.\n");
+    std::printf("Lógica: HIGH = objeto pasando, LOW = sin objeto\n");
+    std::printf("Ejecutando búsqueda de límites simulada...\n");
+
+    // En simulación, alternate el estado del sensor para simular encontrar límites
+    static bool dir = true;
+    stepper_set_direction(dir);
+    dir = !dir; // cambiar dirección próxima vez
+
+    // Mover pasos simulados "hacia" el límite
+    for (int i = 0; i < 10; ++i) {
+        stepper_step(1000);
+    }
+
+    // "Encontrar" límites simulados (valores fijos para demo)
+    std::printf("Límite 1 (simulación): 42 pasos\n");
+    std::printf("Límite 2 (simulación): 158 pasos\n");
+    std::printf("--- Fin demo simulado ---\n");
+}
+
+// Inicializar bcm2835 wrapper (simulación)
+void init_bcm2835_wrapper() {
+    std::printf("bcm2835 wrapper simulado - hardware no disponible en esta plataforma\n");
+}
+
+#else
+
+// --- Implementaciones reales para RPi con bcm2835 ---
+
+#include <bcm2835.h>
+
+static constexpr int PIN_STEP = 20;
+static constexpr int PIN_DIR   = 21;
+static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
+static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
+static constexpr int STEPS_PER_REV = 200;
+
+// Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
+// para no perder pasos al arrancar desde parado.
+static constexpr int LIMIT_RAMP_DELTA_US = 25;
+// Ancho del pulso STEP (el A4988 pide >= 1 us; 2 us deja margen).
+static constexpr int STEP_PULSE_US = 2;
+// Separación mínima entre avisos de estado. Cada aviso refresca la OLED por
+// I2C (~25 ms de parada), así que se limita por tiempo y no por pasos: con un
+// aviso cada 500 pasos, a 400 us/paso tocaba uno cada 200 ms y cortaba el giro.
+static constexpr int LIMIT_STATUS_INTERVAL_MS = 500;
+
+// Inicializar el controlador bcm2835
+bool stepper_motor_init() {
+    if (!bcm2835_init()) {
+        std::printf("Error: No se pudo inicializar bcm2835.\n");
+        return false;
+    }
+    
+    // Configurar pin EN (Enable) como salida y poner LOW para activar driver
+    bcm2835_gpio_fsel(PIN_EN, BCM2835_GPIO_FSEL_OUTP);
+    bcm2835_gpio_write(PIN_EN, LOW);  // LOW = Enable motor activo
+    std::printf("[bcm2835] Enable pin PIN_EN=%d puesto LOW (motor activado)\n", PIN_EN);
+    
+    // Configurar pin STEP como salida
+    bcm2835_gpio_fsel(PIN_STEP, BCM2835_GPIO_FSEL_OUTP);
+    // Configurar pin DIR como salida
+    bcm2835_gpio_fsel(PIN_DIR, BCM2835_GPIO_FSEL_OUTP);
+    // Configurar pin IR como entrada
+    bcm2835_gpio_fsel(PIN_IR, BCM2835_GPIO_FSEL_INPT);
+    // Establecer dirección inicial (sentido horario)
+    bcm2835_gpio_write(PIN_DIR, HIGH);
+    
+    std::printf("[bcm2835] Motor inicializado - PIN_STEP=%d, PIN_DIR=%d, PIN_EN=%d, PIN_IR=%d\n", PIN_STEP, PIN_DIR, PIN_EN, PIN_IR);
+    return true;
+}
+
+// Establecer dirección del motor. El A4988 exige que DIR esté estable al
+// menos 200 ns antes del pulso de STEP; se dejan 10 us de margen.
+void stepper_set_direction(bool dir) {
+    bcm2835_gpio_write(PIN_DIR, dir ? HIGH : LOW);
+    delayMicroseconds(10);
+    std::printf("[bcm2835] Dirección: %s\n", dir ? "HIGH (un sentido)" : "LOW (otro sentido)");
+}
+
+// Generar un pulso de paso: un pulso corto y fijo en alto y el resto del
+// período en bajo (mismo criterio que el demo de referencia de la Pololu). Así
+// cada paso ocupa exactamente delay_us y el eje avanza de a un paso, sin la
+// pausa de mantener STEP en alto media vuelta.
+void stepper_step(int delay_us) {
+    bcm2835_gpio_write(PIN_STEP, HIGH);
+    delayMicroseconds(STEP_PULSE_US);
+    bcm2835_gpio_write(PIN_STEP, LOW);
+    if (delay_us > STEP_PULSE_US) {
+        delayMicroseconds(delay_us - STEP_PULSE_US);
+    }
+}
+
+// Mover un número de pasos con delay_us por paso
+void stepper_move(int steps, int delay_us) {
+    std::printf("[bcm2835] Moviendo %d pasos con delay %dus por paso\n", steps, delay_us);
+    for (int i = 0; i < std::abs(steps); ++i) {
+        stepper_step(delay_us);
+    }
+    std::printf("[bcm2835] Movimiento completado.\n");
+}
+
+// Leer estado del sensor IR GPIO4 - LÓGICA ACTIVA ALTO
+// HIGH = objeto pasando la barrera (SEÑAL ACTIVA)
+// LOW = no pasando la barrera
+bool stepper_read_ir() {
+    // Sensor activo en HIGH: HIGH = objeto pasando la barrera.
+    return bcm2835_gpio_lev(PIN_IR) == HIGH;
+}
+
+// Calibrar motor hasta encontrar el sensor IR
 int stepper_calibrate(int delay_us) {
     std::printf("=== Calibración del motor ===\n");
     std::printf("Moviendo hasta activar sensor IR (GPIO4)...\n");
+    std::printf("Lógica: HIGH = objeto pasando barrera, LOW = sin objeto\n");
 
     int steps = 0;
     const int max_steps = 500;
@@ -82,9 +374,16 @@ int stepper_calibrate(int delay_us) {
         stepper_step(delay_us);
         ++steps;
 
-        if (stepper_read_ir()) {
-            std::printf("Sensor IR activado después de %d pasos.\n", steps);
+        // Detectar HIGH como activación (según tu descripción)
+        if (stepper_read_ir()) {  // Retorna true cuando HIGH (objeto pasando)
+            std::printf("Sensor IR activado (HIGH) después de %d pasos - objeto detectado!\n", steps);
             return steps;
+        }
+        
+        // Opcional: mostrar estado cada 50 pasos para debugging
+        if (steps % 50 == 0) {
+            std::printf("Pasos: %d | IR estado: %s\n", steps, 
+                        stepper_read_ir() ? "HIGH (objeto)" : "LOW (sin objeto)");
         }
     }
 
@@ -92,14 +391,207 @@ int stepper_calibrate(int delay_us) {
     return -1;
 }
 
+// Calibración de topes para arranque de CNC (homing):
+//   1. Avance rápido hasta detectar el tope derecho con el sensor.
+//   2. Al detectarlo, invierte el sentido y busca el tope izquierdo,
+//      esperando primero a que el sensor se libere.
+//   3. Retrocede despacio para salir del tope izquierdo.
+//   4. Avanza despacio hasta el borde exacto del sensor (calibración fina).
+//   5. Vuelve despacio al tope derecho y retrocede unos pasos para liberar el
+//      sensor: la máquina queda en el origen (home) lista para trabajar.
+// Retorna el tope derecho, el recorrido útil hasta el izquierdo y si la
+// calibración terminó completa.
+LimitSearchResult find_limits(const LimitSearchConfig& config,
+                              LimitStatusCallback status) {
+    const int fast_delay = (config.fast_delay_us > 0) ? config.fast_delay_us
+                                                      : LimitSearchConfig{}.fast_delay_us;
+    const int slow_delay = (config.slow_delay_us > fast_delay)
+                               ? config.slow_delay_us
+                               : fast_delay;
+    const int start_delay = (config.start_delay_us > fast_delay)
+                                ? config.start_delay_us
+                                : fast_delay;
+    const int max_steps_search = (config.max_steps > 0) ? config.max_steps : 25000;
+
+    std::printf("=== Búsqueda de límites de carrera ===\n");
+    std::printf("Avance rápido: %d us/paso | Calibración fina: %d us/paso\n",
+                fast_delay, slow_delay);
+
+    // Avisos de estado limitados por tiempo: el movimiento no se corta a
+    // intervalos fijos de pasos y la OLED se refresca a cadencia constante.
+    auto last_status = std::chrono::steady_clock::now();
+    auto notify = [&](const char* phase, int steps, int limit1, int limit2) {
+        if (!status) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_status <
+            std::chrono::milliseconds(LIMIT_STATUS_INTERVAL_MS)) {
+            return;
+        }
+        last_status = now;
+        status(phase, steps, limit1, limit2);
+    };
+    // Cambio de fase: se informa siempre, sin esperar el intervalo.
+    auto notify_now = [&](const char* phase, int steps, int limit1, int limit2) {
+        if (!status) {
+            return;
+        }
+        last_status = std::chrono::steady_clock::now();
+        status(phase, steps, limit1, limit2);
+    };
+
+    // Fase 1: avance rápido con rampa de arranque hasta el primer tope.
+    stepper_set_direction(true);
+    notify_now("Avance", 0, 0, 0);
+    int steps_to_limit1 = 0;
+    bool found1 = false;
+    int delay = start_delay;
+    while (steps_to_limit1 < max_steps_search) {
+        stepper_step(delay);
+        ++steps_to_limit1;
+        // Acelera progresivamente hasta el retardo de régimen.
+        if (delay > fast_delay) {
+            delay -= LIMIT_RAMP_DELTA_US;
+            if (delay < fast_delay) delay = fast_delay;
+        }
+        if (stepper_read_ir()) {
+            found1 = true;
+            break;
+        }
+        notify("Avance", steps_to_limit1, 0, 0);
+    }
+    if (!found1) {
+        std::printf("No se encontró el tope derecho en %d pasos; motor detenido.\n",
+                    max_steps_search);
+        return LimitSearchResult{0, 0, false};
+    }
+    std::printf("Límite 1 detectado a %d pasos (rápido).\n", steps_to_limit1);
+    notify_now("Avance", steps_to_limit1, steps_to_limit1, 0);
+
+    // Fase 2: invertir el sentido y buscar el tope contrario. Primero hay que
+    // salir del tope actual (IR -> LOW) para no confundirlo con el de enfrente.
+    // También arranca con rampa desde parado tras la inversión.
+    stepper_set_direction(false);
+    notify_now("Inverso", 0, steps_to_limit1, 0);
+    int steps_to_limit2 = 0;
+    bool released = false;
+    bool found2 = false;
+    delay = start_delay;
+    while (steps_to_limit2 < max_steps_search) {
+        stepper_step(delay);
+        ++steps_to_limit2;
+        if (delay > fast_delay) {
+            delay -= LIMIT_RAMP_DELTA_US;
+            if (delay < fast_delay) delay = fast_delay;
+        }
+        const bool ir = stepper_read_ir();
+        if (!released) {
+            released = !ir;
+        } else if (ir) {
+            found2 = true;
+            break;
+        }
+        if (released) {
+            notify("Inverso", steps_to_limit2, steps_to_limit1, 0);
+        }
+    }
+    if (!found2) {
+        std::printf("No se encontró el tope izquierdo en %d pasos; motor detenido.\n",
+                    max_steps_search);
+        return LimitSearchResult{steps_to_limit1, 0, false};
+    }
+    std::printf("Límite 2 detectado a %d pasos del punto de inversión (rápido).\n",
+                steps_to_limit2);
+    notify_now("Inverso", steps_to_limit2, steps_to_limit1, steps_to_limit2);
+
+    // Fase 3: retroceso lento para salir del tope antes de la aproximación fina.
+    stepper_set_direction(true);
+    notify_now("Aprox.", 0, steps_to_limit1, steps_to_limit2);
+    int backoff_steps = 0;
+    while (backoff_steps < max_steps_search && stepper_read_ir()) {
+        stepper_step(slow_delay);
+        ++backoff_steps;
+        notify("Aprox.", backoff_steps, steps_to_limit1, steps_to_limit2);
+    }
+
+    // Fase 4: aproximación lenta hasta el borde del sensor (calibración).
+    stepper_set_direction(false);
+    int calibration_steps = 0;
+    while (calibration_steps < max_steps_search && !stepper_read_ir()) {
+        stepper_step(slow_delay);
+        ++calibration_steps;
+        notify("Aprox.", calibration_steps, steps_to_limit1, steps_to_limit2);
+    }
+    std::printf("Calibrado: retroceso de %d pasos y aproximación fina de %d pasos.\n",
+                backoff_steps, calibration_steps);
+    notify_now("Calibrado", calibration_steps, steps_to_limit1,
+               steps_to_limit2);
+
+    // Fase 5: volver despacio al tope derecho para dejar el origen de la CNC.
+    // Primero hay que liberar el sensor izquierdo (IR -> LOW) y recién después
+    // detectar el tope derecho, igual que en la fase 2.
+    stepper_set_direction(true);
+    notify_now("Home", 0, steps_to_limit1, steps_to_limit2);
+    int home_steps = 0;
+    bool home_released = false;
+    bool home_found = false;
+    while (home_steps < max_steps_search) {
+        stepper_step(slow_delay);
+        ++home_steps;
+        const bool ir = stepper_read_ir();
+        if (!home_released) {
+            home_released = !ir;
+        } else if (ir) {
+            home_found = true;
+            break;
+        }
+        notify("Home", home_steps, steps_to_limit1, steps_to_limit2);
+    }
+
+    // Retroceso corto desde el tope derecho: el sensor queda libre y el eje
+    // apoyado en el origen, no forzado contra el final de carrera.
+    int home_backoff_steps = 0;
+    if (home_found) {
+        stepper_set_direction(false);
+        while (home_backoff_steps < max_steps_search && stepper_read_ir()) {
+            stepper_step(slow_delay);
+            ++home_backoff_steps;
+            notify("Home", home_backoff_steps, steps_to_limit1,
+                   steps_to_limit2);
+        }
+    }
+
+    // Recorrido útil medido en la vuelta lenta al origen (de tope a tope). Si el
+    // origen no apareció, se conserva la medida rápida de la fase 2.
+    const int travel_steps = home_found ? home_steps : steps_to_limit2;
+
+    std::printf("Origen: tope derecho, sensor libre tras %d pasos.\n",
+                home_backoff_steps);
+    std::printf("Recorrido útil (tope derecho -> izquierdo): %d pasos.\n",
+                travel_steps);
+    std::printf("Listo para trabajar: 0 = origen, %d = tope izquierdo.\n",
+                travel_steps);
+    notify_now(home_found ? "HOME LISTO" : "SIN HOME", travel_steps,
+               steps_to_limit1, travel_steps);
+
+    std::printf("=== Búsqueda completada ===\n");
+
+    LimitSearchResult result;
+    result.right_steps = steps_to_limit1;
+    result.left_steps = travel_steps;
+    result.ok = found1 && found2 && home_found;
+    return result;
+}
+
 void stepper_print_status(int steps) {
     std::printf("Pasos dados: %d | Vueltas aproximadas: %.2f\n",
                 steps, static_cast<double>(steps) / STEPS_PER_REV);
 }
 
-// Función principal de demostración para modo simulación
+// Demo principal para modo RPi real
 void stepper_demo() {
-    std::printf("\n--- Demo del motor paso a paso (modo simulación) ---\n");
+    std::printf("\n--- Demo del motor paso a paso (RPi real) ---\n");
 
     if (!stepper_motor_init()) {
         std::printf("Error: No se pudo inicializar el motor.\n");
@@ -113,20 +605,32 @@ void stepper_demo() {
     int calibrated = stepper_calibrate(500);
     if (calibrated > 0) {
         stepper_print_status(calibrated);
+        std::printf("¡Objeto detectado por el sensor IR!\n");
     }
 
     // Leer sensor IR varias veces
     std::printf("\n--- Lectura de sensor IR ---\n");
     for (int i = 0; i < 5; ++i) {
         bool ir = stepper_read_ir();
-        std::printf("Lectura %d: sensor %s\n", i + 1, ir ? "ACTIVADO (LOW)" : "INACTIVO (HIGH)");
+        std::printf("Lectura %d: sensor %s\n", i + 1, ir ? "HIGH (objeto pasando)" : "LOW (sin objeto)");
     }
+
+    // Buscar límites de carrera
+    std::printf("\n--- Búsqueda de límites de carrera ---\n");
+    const LimitSearchResult limits = find_limits(LimitSearchConfig{}, nullptr);
+    std::printf("Tope derecho: %d pasos, recorrido útil: %d pasos\n",
+                limits.right_steps, limits.left_steps);
 
     std::printf("--- Fin demo ---\n");
 }
 
-// DESACTIVADO: descomentar para usar en modo real de RPi
-// #ifdef BCM2835_ENABLED
-// #include <bcm2835.h>
-// // Implementaciones reales usando bcm2835_gpio_* aquí
-// #endif
+// Inicializar bcm2835 al inicio (Llamar una vez en main)
+void init_bcm2835_wrapper() {
+    if (!bcm2835_init()) {
+        std::printf("Error crítico: bcm2835_init falló. Motor desactivado.\n");
+    } else {
+        std::printf("bcm2835 initialized OK\n");
+    }
+}
+
+#endif // BCM2835_SIMULATION

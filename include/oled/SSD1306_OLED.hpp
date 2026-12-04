@@ -89,6 +89,16 @@ class SSD1306 : public SSD1306_graphics  {
 
 	virtual void drawPixel(int16_t x, int16_t y, uint8_t color) override;
 	void OLEDupdate(void);
+
+	/**
+	 * @brief Vuelca a la pantalla solo un rango de páginas del framebuffer.
+	 * @details Permite refrescar únicamente las líneas que cambiaron (cada
+	 * página son 8 filas de 128 píxeles), reduciendo el tiempo de I2C y por
+	 * tanto la pausa que sufre el motor en cada refresco.
+	 * @param page_start Primera página (0..7).
+	 * @param page_end Última página (inclusive).
+	 */
+	void OLEDupdateRange(uint8_t page_start, uint8_t page_end);
 	void OLEDclearBuffer(void);
 	void OLEDBuffer(int16_t x, int16_t y, uint8_t w, uint8_t h, uint8_t* data);
 	void OLEDFillScreen(uint8_t pixel, uint8_t mircodelay);
@@ -96,6 +106,8 @@ class SSD1306 : public SSD1306_graphics  {
 	void OLEDBitmap(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t* data, bool invert);
 	
 	void OLEDbegin(uint16_t I2C_speed = 0, uint8_t I2c_address= SSD1306_ADDR );
+	/** @brief true si el bus I2C quedó abierto y el display es accesible. */
+	bool OLEDisReady(void) const { return _I2C_fd >= 0; }
 	void OLEDinit(void);
 	void OLEDReset(void);
 	void OLEDPowerDown(void);

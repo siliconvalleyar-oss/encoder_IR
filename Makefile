@@ -35,10 +35,16 @@ BINARY    := $(BIN_DIR)/$(TARGET)
 
 # --- Archivos fuente (todos los .cpp de src/ y subdirectorios) ---------------
 SRCS := $(shell find $(SRC_DIR) -name '*.cpp')
-# En modo simulación, excluimos el OLED original y usamos el stub
-SRCS := $(filter-out src/oled/SSD1306_OLED.cpp,$(SRCS))
-ifeq ($(BCM2835_SIMULATION),1)
-  SRCS += src/oled/SSD1306_OLED_stub.cpp
+# read_prompt.cpp es un ejemplo independiente con su propio main(): no se enlaza
+# con la aplicación.
+SRCS := $(filter-out $(SRC_DIR)/read_prompt.cpp,$(SRCS))
+# El OLED real (acceso I2C por /dev/i2c-N) se compila siempre. El stub solo se
+# usa si se pide explícitamente la simulación y el archivo existe.
+ifneq ($(BCM2835_SIMULATION),)
+  ifneq ($(wildcard $(SRC_DIR)/oled/SSD1306_OLED_stub.cpp),)
+    SRCS := $(filter-out $(SRC_DIR)/oled/SSD1306_OLED.cpp,$(SRCS))
+    SRCS += $(SRC_DIR)/oled/SSD1306_OLED_stub.cpp
+  endif
 endif
 # Objetos equivalentes manteniendo la jerarquía dentro de obj/ (ej. obj/src/main.o)
 OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/$(SRC_DIR)/%.o,$(SRCS))
@@ -66,11 +72,27 @@ else
   CC := g++
 endif
 
+# --- Detección de arquitectura local -----------------------------------------
+# uname -m → aarch64 / armv7l / x86_64 / i686 / ...
+HOST_ARCH := $(shell uname -m)
+
+# --- Selección de modo hardware real / simulación ----------------------------
+# En x86 (nativo) no hay GPIO ni bcm2835: se compila en modo simulación. En una
+# Raspberry Pi nativa (armv7l/aarch64) o en compilación cruzada, se usa bcm2835.
+SIMULATION :=
+ifeq ($(ARCH),native)
+  ifeq ($(filter arm%,$(HOST_ARCH)),)
+    SIMULATION := 1
+  endif
+endif
+
 # --- Flags comunes ------------------------------------------------------------
 # -DVERSION para mostrar la versión en tiempo de compilación (macro).
-# -DBCM2835_SIMULATION: modo simulación para compilación en x86 (sin hardware RPi).
-#   En Raspberry Pi real, este flag no se define y bcm2835 funciona nativamente.
-CPPFLAGS += -DVERSION="\"$(VERSION)\"" -DBCM2835_SIMULATION -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+# -DBCM2835_SIMULATION solo cuando no hay hardware disponible.
+CPPFLAGS += -DVERSION="\"$(VERSION)\"" -I$(INC_DIR) -I$(INC_DIR)/core -I$(INC_DIR)/oled
+ifdef SIMULATION
+  CPPFLAGS += -DBCM2835_SIMULATION
+endif
 
 # Estándar C++17 y advertencias. sin -Werror para no romper el build.
 CXXFLAGS += -std=c++17 -Wall -Wextra -O2
@@ -78,10 +100,10 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -O2
 # Librerías necesarias: matemáticas (usada por los gráficos del OLED).
 # Nota: el acceso I2C se realiza por /dev/i2c-N (ioctl), sin depender de bcm2835.
 LIBS := -lm
-
-# --- Detección de arquitectura local para compilación cruzada automática ------
-# uname -m → aarch64 / armv7l / x86_64 / i686 / ...
-HOST_ARCH := $(shell uname -m)
+# bcm2835 solo se enlaza cuando StepperMotor.cpp usa GPIO real.
+ifndef SIMULATION
+  LIBS += -lbcm2835
+endif
 
 # Mapeo de arquitectura local → triple del compilador cruzado:
 #   x86_64 / i686  → compila para ARM64 (RPi moderna de 64 bits)
@@ -177,6 +199,7 @@ runnosudo: $(BINARY)
 info:
 	@echo "VERSION=$(VERSION)"
 	@echo "ARCH=$(ARCH)"
+	@echo "SIMULATION=$(SIMULATION)"
 	@echo "CC=$(CC)"
 	@echo "Objetos: $(OBJS)"
 

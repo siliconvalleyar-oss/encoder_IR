@@ -20,6 +20,7 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 // Incluye la cabecera de la pantalla OLED (SSD1306), que usa la capa I2C Linux.
 #include "SSD1306_OLED.hpp"
@@ -28,6 +29,10 @@
 #ifdef swap
 #undef swap
 #endif
+
+// Parámetros y declaración de la búsqueda de límites (implementada en
+// StepperMotor.cpp).
+#include "LimitSearch.hpp"
 
 /**
  * @namespace Device
@@ -80,6 +85,49 @@ public:
     int runDemo();
 
     /**
+     * @brief Ajusta el retardo entre pasos del motor.
+     * @param us Microsegundos entre pasos (se limita a 50..20000).
+     */
+    void setStepDelayUs(int us);
+
+    /**
+     * @brief Ajusta cada cuántos pasos se refresca la OLED.
+     * @param steps Pasos entre refrescos (se limita a 1..100000).
+     */
+    void setDisplayEvery(int steps);
+
+    /**
+     * @brief Ajusta el retardo de la aproximación fina de calibración.
+     * @param us Microsegundos entre pasos (se limita a 200..100000).
+     */
+    void setSlowDelayUs(int us);
+
+    /**
+     * @brief Ajusta el retardo inicial de la rampa de arranque.
+     * @param us Microsegundos entre pasos (se limita a 200..100000).
+     */
+    void setStartDelayUs(int us);
+
+    /**
+     * @brief Busca los límites de carrera mostrando el avance en la OLED.
+     * @details Inicializa el motor y el display (si responde) y ejecuta
+     * find_limits(), refrescando la pantalla con la fase, los pasos y los
+     * límites detectados. Al terminar deja la posición calibrada en pantalla.
+     * @return Código de salida (0 = éxito).
+     */
+    int runLimits();
+
+    /**
+     * @brief Ejecuta el motor en giro continuo con reversa en cada flanco del sensor IR.
+     * @details El motor da un paso a la vez, sin pausas entre pasos. Cada flanco de
+     * subida del sensor IR (LOW -> HIGH) invierte la dirección; mientras la señal
+     * siga activa el sentido no cambia, así el eje no oscila. El bucle continúa hasta
+     * recibir SIGINT/SIGTERM (Ctrl+C).
+     * @return Código de salida (0 = éxito).
+     */
+    int runContinuous();
+
+    /**
      * @brief Enciende todos los píxeles de la pantalla (vacía en blanco).
      * @details Útil para validar visualmente que el display muestra contenido
      * (patrón inconfundible de pantalla completa). Mantiene la imagen visible
@@ -111,6 +159,18 @@ private:
 
     /** @brief Indica si el display se inicializó (para apagado seguro en destructor). */
     bool hwReady_ = false;
+
+    /** @brief Retardo entre pasos del motor, en microsegundos. */
+    int step_delay_us_ = 400;
+
+    /** @brief Pasos entre cada refresco de la OLED. */
+    int display_every_ = 600;
+
+    /** @brief Retardo de la aproximación fina de calibración, en microsegundos. */
+    int slow_delay_us_ = 1500;
+
+    /** @brief Retardo inicial de la rampa de arranque, en microsegundos. */
+    int start_delay_us_ = 2000;
 };
 
 } // namespace Device
