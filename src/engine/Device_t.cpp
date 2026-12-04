@@ -83,47 +83,12 @@ Device_t::Device_t()
 
 // --- Destructor ---
 Device_t::~Device_t() {
+    // Liberar pin Enable del motor (desactivar driver A4988)
+    bcm2835_gpio_write(PIN_EN, HIGH);  // HIGH = motor deshabilitado
     std::printf("Device destruido. Recursos liberados.\n");
     if (oled_) {
         oled_->OLEDPowerDown();
     }
-}
-
-// --- Configuración en tiempo de ejecución ---
-void Device_t::setStepDelayUs(int us) {
-    if (us < 50) us = 50;
-    if (us > 20000) us = 20000;
-    step_delay_us_ = us;
-}
-
-void Device_t::setDisplayEvery(int steps) {
-    if (steps < 1) steps = 1;
-    if (steps > 100000) steps = 100000;
-    display_every_ = steps;
-}
-
-void Device_t::setSlowDelayUs(int us) {
-    if (us < 200) us = 200;
-    if (us > 100000) us = 100000;
-    slow_delay_us_ = us;
-}
-
-void Device_t::setStartDelayUs(int us) {
-    if (us < 200) us = 200;
-    if (us > 100000) us = 100000;
-    start_delay_us_ = us;
-}
-
-// --- Método run principal ---
-int Device_t::run(bool showVersion) {
-    if (showVersion) {
-        printVersion();
-        return 0;
-    }
-
-    printVersion();
-
-    if (oled_) {
         oled_->OLEDbegin();
         if (!oled_->OLEDisReady()) {
             std::printf("Advertencia: el display OLED no responde; se continúa "

@@ -34,10 +34,10 @@ bool stepper_motor_init() {
 // Cerrar controlador (simulación)
 void stepper_motor_close() {
     // Deshabilitar motor: poner EN en HIGH (segundo configuracion A4988)
+    // Para hardware real: bcm2835_gpio_write(PIN_EN, HIGH);
     // En simulación, solo registramos el action
-    std::printf("[sim] bcm2835_close simulado\n");
+    std::printf("[sim] bcm2835_close simulado - motor deshabilitado (EN=HIGH)\n");
 }
-
 // Establecer dirección del motor (simulación)
 void stepper_set_direction(bool dir) {
     std::printf("[sim] Dirección: %s (simulación)\n", dir ? "HIGH" : "LOW");
