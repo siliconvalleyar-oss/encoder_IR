@@ -343,15 +343,22 @@ int Device_t::runLimits() {
         find_limits(config, g_limits_oled ? limitsStatus : nullptr);
     g_limits_oled = nullptr;
 
-    const int lim1 = limits.right_steps;
-    const int lim2 = limits.left_steps;
+    std::printf("Tope derecho: %d pasos | Recorrido útil: %d pasos\n",
+                limits.right_steps, limits.left_steps);
+    if (!limits.ok) {
+        std::printf("Aviso: calibración incompleta; revise el sensor y repita.\n");
+    }
 
-    std::printf("Límite 1: %d pasos | Límite 2: %d pasos\n", lim1, lim2);
-
-    // Guardar límites a archivo JSON
+    // Se guarda el resultado para que el arranque de la CNC parta del origen
+    // (tope derecho) con el recorrido útil ya conocido.
     nlohmann::json j;
-    j["limite_1"] = lim1;
-    j["limite_2"] = lim2;
+    j["limite_1"] = limits.right_steps;   // compatibilidad con consumidores previos
+    j["limite_2"] = limits.left_steps;
+    j["tope_derecho"] = limits.right_steps;
+    j["tope_izquierdo"] = limits.left_steps;
+    j["recorrido"] = limits.left_steps;
+    j["origen"] = "derecho";
+    j["calibrado"] = limits.ok;
     j["version"] = VERSION;
 
     std::ofstream o("limits.json");
@@ -366,13 +373,15 @@ int Device_t::runLimits() {
         oled_->setTextSize(1);
         oled_->setTextColor(WHITE);
         oled_->setCursor(0, 0);
-        oled_->print(lim1 > 0 ? "CALIBRADO" : "SIN LIMITE");
+        oled_->print(limits.ok ? "HOME LISTO" : "SIN CALIBRAR");
         oled_->setCursor(0, 16);
-        oled_->print("Limite 1: ");
-        oled_->print(lim1);
+        oled_->print("Der: ");
+        oled_->print(limits.right_steps);
         oled_->setCursor(0, 28);
-        oled_->print("Limite 2: ");
-        oled_->print(lim2);
+        oled_->print("Izq: ");
+        oled_->print(limits.left_steps);
+        oled_->setCursor(0, 40);
+        oled_->print("Origen: derecho");
         oled_->OLEDupdate();
     }
     return 0;

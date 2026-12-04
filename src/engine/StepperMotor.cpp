@@ -347,9 +347,9 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         notify("Avance", steps_to_limit1, 0, 0);
     }
     if (!found1) {
-        std::printf("No se encontró el límite 1 en %d pasos; motor detenido.\n",
+        std::printf("No se encontró el tope derecho en %d pasos; motor detenido.\n",
                     max_steps_search);
-        return std::make_pair(0, 0);
+        return LimitSearchResult{0, 0, false};
     }
     std::printf("Límite 1 detectado a %d pasos (rápido).\n", steps_to_limit1);
     notify_now("Avance", steps_to_limit1, steps_to_limit1, 0);
@@ -382,9 +382,9 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         }
     }
     if (!found2) {
-        std::printf("No se encontró el límite 2 en %d pasos; motor detenido.\n",
+        std::printf("No se encontró el tope izquierdo en %d pasos; motor detenido.\n",
                     max_steps_search);
-        return std::make_pair(steps_to_limit1, 0);
+        return LimitSearchResult{steps_to_limit1, 0, false};
     }
     std::printf("Límite 2 detectado a %d pasos del punto de inversión (rápido).\n",
                 steps_to_limit2);
