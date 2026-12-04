@@ -22,6 +22,7 @@ static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;
 static constexpr int PIN_IR    = 4;
+static constexpr int PIN_LIMIT13 = 13;
 static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
@@ -65,48 +66,119 @@ bool stepper_read_ir() {
     return ir_state;
 }
 
-// Buscar límites de carrera (simulación). Misma interfaz y mismas fases que la
-// versión real para que Device_t pueda enlazar en ambos modos.
+// Leer estado sensor límite 13 (simulación: alterna entre HIGH y LOW estático)
+bool stepper_read_limit13() {
+    // En simulación estática, retorna LOW (no hay objeto)
+    // Podría alternar si se desea, pero mantén simple para debugging
+    static bool limit13_state = false;
+    limit13_state = !limit13_state; // toggle cada llamada para simulación
+    return limit13_state;
+}
+
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 13).
+// - Límite 1: sensor en GPIO 4 (IR original, lógica activa HIGH)
+// - Límite 2: sensor en GPIO 13 (límite contrario, lógica activa HIGH)
+// El motor avanza, detecta el primer flanco de subida en GPIO 4, invierte y
+// detecta el flanco de subida en GPIO 13, luego calibra y returns.
 LimitSearchResult find_limits(const LimitSearchConfig& config,
                               LimitStatusCallback status) {
-    std::printf("=== Búsqueda de límites de carrera (simulación) ===\n");
+    std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO13 ===\n");
     (void)config;
     if (status) status("Avance", 0, 0, 0);
 
-    // Fase 1: avance rápido hasta el primer tope.
+    // --- Fase 1: avance rápido hasta detectar el tope en GPIO 4 ---
     stepper_set_direction(true);
-    const int steps_to_limit1 = 42;
-    std::printf("Límite 1 detectado a %d pasos (rápido, simulación)\n",
-                steps_to_limit1);
+    int steps_to_limit1 = 0;
+    bool found1 = false;
+    int delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
+    const int max_steps_search = config.max_steps > 0 ? config.max_steps : 25000;
 
-    // Fase 2: inversión de sentido y búsqueda del tope contrario.
+    while (steps_to_limit1 < max_steps_search && !found1) {
+        stepper_step(delay);
+        ++steps_to_limit1;
+        if (delay > config.fast_delay_us) {
+            delay -= 25;
+            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        }
+        if (stepper_read_ir()) {     // sensor GPIO 4 activo HIGH
+            found1 = true;
+            break;
+        }
+        if (status && (steps_to_limit1 % 500) == 0) {
+            status("Avance", steps_to_limit1, 0, 0);
+        }
+    }
+    if (!found1) {
+        std::printf("No se encontró el límite GPIO4 en %d pasos; motor detenido.\n",
+                    max_steps_search);
+        LimitSearchResult r{0, 0, false};
+        return r;
+    }
+    std::printf("Límite 1 (GPIO4) detectado a %d pasos (rápido).\n", steps_to_limit1);
+    if (status) status("Avance", steps_to_limit1, 0, 0);
+
+    // --- Fase 2: inverter dirección y buscar tope en GPIO 13 ---
     stepper_set_direction(false);
-    const int steps_to_limit2 = 158;
-    std::printf("Límite 2 detectado a %d pasos (rápido, simulación)\n",
-                steps_to_limit2);
+    int steps_to_limit2 = 0;
+    bool found2 = false;
+    delay = config.fast_delay_us > 0 ? config.fast_delay_us : 400;
 
+    bool released = false;
+    while (steps_to_limit2 < max_steps_search && !found2) {
+        stepper_step(delay);
+        ++steps_to_limit2;
+        if (delay > config.fast_delay_us) {
+            delay -= 25;
+            if (delay < config.fast_delay_us) delay = config.fast_delay_us;
+        }
+        // Lógica: HIGH = objeto pasando; para GPIO13 invertimos la lectura
+        // para que el test de simulación sea coherente con "mismo sentido"
+        if (stepper_read_limit13()) {  // sensor GPIO 13 activo HIGH
+            found2 = true;
+            released = true;  // el sensor se activó, ya no estamos "suelto"
+            break;
+        }
+        // aun no activado: marcar liberación cuando el IR4 baja
+        released = !stepper_read_ir();
+        if (status && released && (steps_to_limit2 % 500) == 0) {
+            status("Inverso", steps_to_limit2, steps_to_limit1, 0);
+        }
+    }
+    if (!found2) {
+        std::printf("No se encontró el límite GPIO13 en %d pasos; motor detenido.\n",
+                    max_steps_search);
+        LimitSearchResult r{steps_to_limit1, 0, false};
+        return r;
+    }
+    std::printf("Límite 2 (GPIO13) detectado a %d pasos (rápido).\n", steps_to_limit2);
     if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
 
-    // Fases 3 y 4: retroceso y aproximación lenta hasta el borde (calibración).
+    // --- Fase 3: retroceso lento para salir del tope ---
     stepper_set_direction(true);
-    stepper_set_direction(false);
-    const int steps_calibration = 12;
-    if (status) status("Aprox.", steps_calibration, steps_to_limit1,
-                       steps_to_limit2);
-    std::printf("Calibrado con aproximación lenta de %d pasos (simulación)\n",
-                steps_calibration);
+    int backoff_steps = 0;
+    while (backoff_steps < max_steps_search && stepper_read_ir()) {
+        stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
+        ++backoff_steps;
+    }
 
-    // Fase 5: volver al tope derecho (origen de la CNC).
-    stepper_set_direction(true);
-    if (status) status("Home", 0, steps_to_limit1, steps_to_limit2);
-    std::printf("Origen (home): tope derecho, recorrido %d pasos (simulación)\n",
-                steps_to_limit2);
+    // --- Fase 4: aproximación lenta hasta el borde de ambos sensores ---
+    stepper_set_direction(false);
+    int calibration_steps = 0;
+    while (calibration_steps < max_steps_search &&
+           !stepper_read_ir() && !stepper_read_limit13()) {
+        stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
+        ++calibration_steps;
+    }
+
+    std::printf("Calibrado: retroceso %d pasos y aproximación fina %d pasos.\n",
+                backoff_steps, calibration_steps);
+    if (status) status("Calibrado", calibration_steps, steps_to_limit1, steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
 
     LimitSearchResult result;
-    result.right_steps = steps_to_limit1;
-    result.left_steps = steps_to_limit2;
+    result.right_steps = steps_to_limit1;  // GPIO4 es el "derecho"
+    result.left_steps  = steps_to_limit2;  // GPIO13 es el "izquierdo"
     result.ok = true;
     return result;
 }
