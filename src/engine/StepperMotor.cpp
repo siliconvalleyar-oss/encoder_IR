@@ -183,7 +183,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     }
 
     if (!found3) {
-        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO19.\n",
+        std::printf("No se encontró GPIO4 en el retorno tras detectar GPIO19 (%d pasos).\n",
                     max_steps_search);
     } else {
         std::printf("GPIO4 re-detectado en el retorno tras %d pasos.\n", steps_to_limit3);
