@@ -210,6 +210,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     if (status) status("Calibración completada", calibration_steps, steps_to_limit1, steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
+    // Motor desactivado: la búsqueda ha finalizado. El campo calibrado en limits.json indicará el resultado y liberará el driver GPIO19.
 
     LimitSearchResult result;
     // right_steps: GPIO4 (fase 1 y fase 3 de regreso)
@@ -570,6 +571,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
                steps_to_limit1, travel_steps);
 
     std::printf("=== Búsqueda completada ===\n");
+    // Motor desactivado: la búsqueda ha finalizado. El campo calibrado en limits.json indicará el resultado y liberará el driver GPIO19.
 
     LimitSearchResult result;
     result.right_steps = steps_to_limit1;
