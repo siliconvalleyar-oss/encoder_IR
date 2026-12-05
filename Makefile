@@ -83,7 +83,7 @@ SIMULATION :=
 ifeq ($(ARCH),native)
   # Si HOST_ARCH es ARM (aarch64, armv7l, armhf), usar bcm2835 real.
   # Si es x86 u otro, usar simulación.
-  ifeq (,$(findstring aarch64 armv7l armhf,$(HOST_ARCH)))
+  ifeq (,$(filter aarch64 armv7l armhf,$(HOST_ARCH)))
     SIMULATION := 1
   endif
 endif
@@ -205,6 +205,14 @@ info:
 	@echo "CC=$(CC)"
 	@echo "Objetos: $(OBJS)"
 
+test_arch:
+	@echo "HOST_ARCH=$(HOST_ARCH)"
+	@echo "filter=$(filter aarch64 armv7l armhf,$(HOST_ARCH))"
+
+debug:
+	@echo "HOST_ARCH=$(HOST_ARCH)"
+	@echo "filter=$(filter aarch64 armv7l armhf,$(HOST_ARCH))"
+	@echo "SIMULATION=$(SIMULATION)"
 # Compilación nativa explícita con el compilador del sistema.
 # Forza ARCH=native independientemente de la arquitectura detectada.
 SYSTEM:
