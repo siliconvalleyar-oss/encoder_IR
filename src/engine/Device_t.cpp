@@ -114,6 +114,18 @@ void Device_t::setStartDelayUs(int us) {
     start_delay_us_ = us;
 }
 
+void Device_t::setCalibrationTolerance(int tolerance) {
+    if (tolerance < 1) tolerance = 1;
+    if (tolerance > 1000) tolerance = 1000;
+    calibration_tolerance_ = tolerance;
+}
+
+void Device_t::setMinSteps(int steps) {
+    if (steps < 1) steps = 1;
+    if (steps > 100000) steps = 100000;
+    min_steps_ = steps;
+}
+
 // --- Método run principal ---
 int Device_t::run(bool showVersion) {
     if (showVersion) {

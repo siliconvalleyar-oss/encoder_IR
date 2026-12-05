@@ -45,13 +45,15 @@ int main(int argc, char* argv[]) {
     //   --refresh <pasos>  : cada cuántos pasos se refresca la OLED.
     bool showVersion = false;
     bool fillMode = false;
-    bool limitsMode = false;
-    bool continuousMode = false;
-    int stepDelayUs = 400;
-    int slowDelayUs = 1500;
-    int startDelayUs = 2000;
-    int displayEvery = 600;
-    for (int i = 1; i < argc; ++i) {
+bool limitsMode = false;
+bool continuousMode = false;
+int stepDelayUs = 400;
+int slowDelayUs = 1500;
+int startDelayUs = 2000;
+int displayEvery = 600;
+int calibrationTolerance = 5;  // Tolerancia de vueltas para considerar "correcto"
+int minSteps = 10;             // Pasos mínimos para considerar calibración exitosa
+for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
             showVersion = true;
         } else if (std::strcmp(argv[i], "--fill") == 0) {
@@ -68,6 +70,10 @@ int main(int argc, char* argv[]) {
             startDelayUs = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--refresh") == 0 && i + 1 < argc) {
             displayEvery = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--calibration-tolerance") == 0 && i + 1 < argc) {
+            calibrationTolerance = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--min-steps") == 0 && i + 1 < argc) {
+            minSteps = std::atoi(argv[++i]);
         }
     }
 
@@ -77,6 +83,8 @@ int main(int argc, char* argv[]) {
     device->setSlowDelayUs(slowDelayUs);
     device->setStartDelayUs(startDelayUs);
     device->setDisplayEvery(displayEvery);
+    device->setCalibrationTolerance(calibrationTolerance);
+    device->setMinSteps(minSteps);
 
     // Búsqueda de límites: motor, sensor y estado en la OLED.
     if (limitsMode) {

@@ -107,6 +107,16 @@ public:
      * @param us Microsegundos entre pasos (se limita a 200..100000).
      */
     void setStartDelayUs(int us);
+    /**
+     * @brief Ajusta la tolerancia de calibración de vueltas.
+     * @param tolerance Tolerancia máxima de diferencia de pasos por vuelta (ej. 5 = ±5 pasos)
+     */
+    void setCalibrationTolerance(int tolerance);
+    /**
+     * @brief Ajusta el mínimo de pasos para considerar calibración exitosa.
+     * @param steps Mínimo de pasos detectados para éxito
+     */
+    void setMinSteps(int steps);
 
     /**
      * @brief Busca los límites de carrera mostrando el avance en la OLED.
@@ -171,6 +181,17 @@ private:
 
     /** @brief Retardo inicial de la rampa de arranque, en microsegundos. */
     int start_delay_us_ = 2000;
+    /**
+     * @brief Tolerancia de calibración de vueltas.
+     * @brief Máximo número de pasos permitidos de diferencia entre vueltas consecutivas.
+     */
+    int calibration_tolerance_ = 5;
+
+    /**
+     * @brief Mínimos pasos para considerar calibración exitosa.
+     * @brief Número mínimo de pasos que deben detectarse para considerar la calibración completada.
+     */
+    int min_steps_ = 10;
 };
 
 } // namespace Device

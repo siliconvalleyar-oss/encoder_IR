@@ -82,7 +82,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
                               LimitStatusCallback status) {
     std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO19 ===\n");
     (void)config;
-    if (status) status("Avance", 0, 0, 0);
+    if (status) status("Fase 1: Avance inicial", 0, 0, 0);
 
     // --- Fase 1: avance rápido hasta detectar el tope en GPIO 4 ---
     stepper_set_direction(true);
@@ -145,7 +145,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         return r;
     }
     std::printf("Límite 2 (GPIO19) detectado a %d pasos (rápido).\n", steps_to_limit2);
-    if (status) status("Inverso", steps_to_limit2, steps_to_limit1, 0);
+    if (status) status("Fase 2: Inverso detectado", steps_to_limit2, steps_to_limit1, 0);
 
     // --- Fase 3: inverter dirección y buscar GPIO4 (regreso al ciclo completo),
     //         con hysteresis: no prestar atención a GPIO19 mientras buscamos GPIO4
@@ -183,7 +183,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         std::printf("GPIO4 re-detectado en el retorno tras %d pasos.\n", steps_to_limit3);
     }
 
-    if (status) status("Retorno", steps_to_limit3, steps_to_limit1, steps_to_limit2);
+    if (status) status("Fase 3: Retorno a GPIO4", steps_to_limit3, steps_to_limit1, steps_to_limit2);
 
     // --- Fase 4: retroceso lento para salir del tope ---
     stepper_set_direction(true);
@@ -204,7 +204,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
 
     std::printf("Calibrado: retroceso %d pasos y aproximación fina %d pasos.\n",
                 backoff_steps, calibration_steps);
-    if (status) status("Calibrado", calibration_steps, steps_to_limit1, steps_to_limit2);
+    if (status) status("Calibración completada", calibration_steps, steps_to_limit1, steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
 
