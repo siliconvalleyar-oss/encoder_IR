@@ -20,8 +20,8 @@
 // Valores por defecto para modo simulación
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
-static constexpr int PIN_EN    = 19;  // GPIO19 nuevo pin ENABLE
-static constexpr int PIN_IR    = 12;  // GPIO12 nuevo pin sensor IR
+static constexpr int PIN_EN    = 26;   // GPIO26 Enable del driver A4988 / módulo Pololu
+static constexpr int PIN_IR    = 19;   // GPIO19 Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
@@ -275,8 +275,8 @@ void init_bcm2835_wrapper() {
 
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
-static constexpr int PIN_EN    = 19;   // GPIO19 Enable del driver A4988 / módulo Pololu
-static constexpr int PIN_IR    = 12;   // GPIO12 Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
+static constexpr int PIN_EN    = 26;   // GPIO26 Enable del driver A4988 / módulo Pololu
+static constexpr int PIN_IR    = 19;   // GPIO19 Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 static constexpr int STEPS_PER_REV = 200;
 
 // Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
