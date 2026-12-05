@@ -22,7 +22,7 @@ static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
 static constexpr int PIN_EN    = 26;
 static constexpr int PIN_IR    = 4;
-static constexpr int PIN_LIMIT13 = 19;  // GPIO19 en lugar de GPIO19
+static constexpr int PIN_LIMIT12 = 12;  // GPIO12 nuevo pin de límite (antes GPIO19)
 static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
@@ -66,20 +66,20 @@ bool stepper_read_ir() {
     return ir_state;
 }
 
-// Leer estado sensor límite 13 (simulación: alterna entre HIGH y LOW estático)
-bool stepper_read_limit13() {
+// Leer estado sensor límite 12 (simulación: alterna entre HIGH y LOW estático)
+bool stepper_read_limit12() {
     // En simulación estática, retorna LOW (no hay objeto)
     // Podría alternar si se desea, pero mantén simple para debugging
-    static bool limit13_state = false;
-    limit13_state = !limit13_state; // toggle cada llamada para simulación
-    return limit13_state;
+    static bool limit12_state = false;
+    limit12_state = !limit12_state; // toggle cada llamada para simulación
+    return limit12_state;
 }
 
-// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 13).
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 12).
 // - Límite 1: sensor en GPIO 4 (IR original, lógica activa HIGH)
-// - Límite 2: sensor en GPIO 13 (límite contrario, lógica activa HIGH)
+// - Límite 2: sensor en GPIO 12 (límite contrario, lógica activa HIGH)
 // El motor avanza, detecta el primer flanco de subida en GPIO 4, invierte y
-// detecta el flanco de subida en GPIO 13, luego calibra y returns.
+// detecta el flanco de subida en GPIO 12, luego calibra y returns.
 LimitSearchResult find_limits(const LimitSearchConfig& config,
                               LimitStatusCallback status) {
     std::printf("=== Búsqueda de límites con sensores GPIO4 y GPIO19 ===\n");
@@ -117,7 +117,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     std::printf("Límite 1 (GPIO4) detectado a %d pasos (rápido).\n", steps_to_limit1);
     if (status) status("Avance", steps_to_limit1, 0, 0);
 
-    // --- Fase 2: inverter dirección y buscar tope en GPIO 13 ---
+    // --- Fase 2: inverter dirección y buscar tope en GPIO 12 ---
     stepper_set_direction(false);
     int steps_to_limit2 = 0;
     bool found2 = false;
@@ -133,7 +133,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
         }
         // Lógica: HIGH = objeto pasando; para GPIO19 invertimos la lectura
         // para que el test de simulación sea coherente con "mismo sentido"
-        if (stepper_read_limit13()) {  // sensor GPIO 13 activo HIGH
+        if (stepper_read_limit12()) {  // sensor GPIO 12 activo HIGH
             found2 = true;
             released = true;  // el sensor se activó, ya no estamos "suelto"
             break;
@@ -203,7 +203,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     stepper_set_direction(false);
     int calibration_steps = 0;
     while (calibration_steps < max_steps_search &&
-           !stepper_read_ir() && !stepper_read_limit13()) {
+           !stepper_read_ir() && !stepper_read_limit12()) {
         stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
         ++calibration_steps;
     }
