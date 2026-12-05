@@ -124,7 +124,7 @@ else
 endif
 
 # --- Objetivos por defecto ---------------------------------------------------
-.PHONY: all clean distclean fetch sysroot cross crossover crossover32 crossover64 run runnosudo info
+.PHONY: all clean distclean fetch sysroot cross crossover crossover32 crossover64 run runnosudo info SYSTEM
 
 all: $(BINARY)
 
@@ -202,6 +202,11 @@ info:
 	@echo "SIMULATION=$(SIMULATION)"
 	@echo "CC=$(CC)"
 	@echo "Objetos: $(OBJS)"
+
+# Compilación nativa explícita con el compilador del sistema.
+# Forza ARCH=native independientemente de la arquitectura detectada.
+SYSTEM:
+	$(MAKE) ARCH=native all
 
 # --- Inclusión de dependencias generadas (para rebuild incremental) ----------
 -include $(OBJS:.o=.d)
