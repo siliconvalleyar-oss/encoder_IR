@@ -210,6 +210,13 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     if (status) status("Calibración completada", calibration_steps, steps_to_limit1, steps_to_limit2);
 
     std::printf("=== Búsqueda completada ===\n");
+
+    // Desactivar motor: poner ENABLE (GPIO19) en LOW para liberar el driver
+    // Este código solo se ejecuta en hardware real de Raspberry Pi
+    #ifndef BCM2835_SIMULATION
+    bcm2835_gpio_write(PIN_EN, LOW);  // LOW = deshabilitar/liberar motor
+    #endif
+
     // Motor desactivado: la búsqueda ha finalizado. El campo calibrado en limits.json indicará el resultado y liberará el driver GPIO19.
 
     LimitSearchResult result;
