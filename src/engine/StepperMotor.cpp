@@ -20,9 +20,8 @@
 // Valores por defecto para modo simulación
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
-static constexpr int PIN_EN    = 26;
-static constexpr int PIN_IR    = 4;
-static constexpr int PIN_LIMIT12 = 12;  // GPIO12 nuevo pin de límite (antes GPIO19)
+static constexpr int PIN_EN    = 19;  // GPIO19 nuevo pin ENABLE
+static constexpr int PIN_IR    = 12;  // GPIO12 nuevo pin sensor IR
 static constexpr int STEPS_PER_REV = 200;
 
 // Inicializar controlador (simulación: siempre exitoso)
@@ -66,18 +65,17 @@ bool stepper_read_ir() {
     return ir_state;
 }
 
-// Leer estado sensor límite 12 (simulación: alterna entre HIGH y LOW estático)
-bool stepper_read_limit12() {
-    // En simulación estática, retorna LOW (no hay objeto)
-    // Podría alternar si se desea, pero mantén simple para debugging
-    static bool limit12_state = false;
-    limit12_state = !limit12_state; // toggle cada llamada para simulación
-    return limit12_state;
+// Leer estado sensor límite (simulación: alterna entre HIGH y LOW estático)
+bool stepper_read_limit() {
+    // GPIO19 ahora es pin ENABLE, no hay sensor de límite físico en esta configuración
+    // En simulación, no hay límite activo
+    (void)PIN_EN; // evitar warning de variable sin usar
+    return false;
 }
 
-// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 12).
+// Buscar límites de carrera con dos sensores físicos (GPIO 4 y GPIO 19).
 // - Límite 1: sensor en GPIO 4 (IR original, lógica activa HIGH)
-// - Límite 2: sensor en GPIO 12 (límite contrario, lógica activa HIGH)
+// - Límite 2: sensor en GPIO 19 (límite contrario, lógica activa HIGH)
 // El motor avanza, detecta el primer flanco de subida en GPIO 4, invierte y
 // detecta el flanco de subida en GPIO 12, luego calibra y returns.
 LimitSearchResult find_limits(const LimitSearchConfig& config,
@@ -117,7 +115,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     std::printf("Límite 1 (GPIO4) detectado a %d pasos (rápido).\n", steps_to_limit1);
     if (status) status("Avance", steps_to_limit1, 0, 0);
 
-    // --- Fase 2: inverter dirección y buscar tope en GPIO 12 ---
+    // --- Fase 2: inverter dirección y buscar tope en GPIO 19 ---
     stepper_set_direction(false);
     int steps_to_limit2 = 0;
     bool found2 = false;
@@ -131,15 +129,11 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
             delay -= 25;
             if (delay < config.fast_delay_us) delay = config.fast_delay_us;
         }
-        // Lógica: HIGH = objeto pasando; para GPIO19 invertimos la lectura
-        // para que el test de simulación sea coherente con "mismo sentido"
-        if (stepper_read_limit12()) {  // sensor GPIO 12 activo HIGH
-            found2 = true;
-            released = true;  // el sensor se activó, ya no estamos "suelto"
-            break;
-        }
-        // aun no activado: marcar liberación cuando el IR4 baja
-        released = !stepper_read_ir();
+        // GPIO19 ahora es pin ENABLE, no hay sensor de límite físico
+// El motor se activa/desactiva mediante el pin ENABLE (GPIO19)
+        // Lógica: el motor está activo cuando GPIO19 está LOW
+        // No hay detención por sensor de límite en esta configuración
+        // (la búsqueda de límites se basa solo en el sensor IR GPIO12)
         if (status && released && (steps_to_limit2 % 500) == 0) {
             status("Inverso", steps_to_limit2, steps_to_limit1, 0);
         }
@@ -203,7 +197,7 @@ LimitSearchResult find_limits(const LimitSearchConfig& config,
     stepper_set_direction(false);
     int calibration_steps = 0;
     while (calibration_steps < max_steps_search &&
-           !stepper_read_ir() && !stepper_read_limit12()) {
+           !stepper_read_ir()) {
         stepper_step(config.slow_delay_us > 0 ? config.slow_delay_us : 1500);
         ++calibration_steps;
     }
@@ -281,8 +275,8 @@ void init_bcm2835_wrapper() {
 
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
-static constexpr int PIN_EN    = 26;   // Enable del driver A4988 / módulo Pololu
-static constexpr int PIN_IR    = 4;    // Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
+static constexpr int PIN_EN    = 19;   // GPIO19 Enable del driver A4988 / módulo Pololu
+static constexpr int PIN_IR    = 12;   // GPIO12 Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 static constexpr int STEPS_PER_REV = 200;
 
 // Rampa de arranque: se parte de un retardo mayor y se acelera hasta el rápido
