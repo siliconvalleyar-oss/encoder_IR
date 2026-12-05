@@ -81,7 +81,9 @@ HOST_ARCH := $(shell uname -m)
 # Raspberry Pi nativa (armv7l/aarch64) o en compilación cruzada, se usa bcm2835.
 SIMULATION :=
 ifeq ($(ARCH),native)
-  ifeq ($(filter arm%,$(HOST_ARCH)),)
+  # Si HOST_ARCH es ARM (aarch64, armv7l, armhf), usar bcm2835 real.
+  # Si es x86 u otro, usar simulación.
+  ifeq (,$(findstring aarch64 armv7l armhf,$(HOST_ARCH)))
     SIMULATION := 1
   endif
 endif
