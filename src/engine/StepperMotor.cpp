@@ -20,9 +20,12 @@
 // Valores por defecto para modo simulación
 static constexpr int PIN_STEP = 20;
 static constexpr int PIN_DIR   = 21;
-static constexpr int PIN_EN    = 26;   // GPIO26 Enable del driver A4988 / módulo Pololu
+static constexpr int PIN_EN    = 26;   // GPIO26 Enable del driver A4988 / módulo Poloru
 static constexpr int PIN_IR    = 19;   // GPIO19 Sensor IR - ACTIVO ALTO: HIGH = objeto pasando
 static constexpr int STEPS_PER_REV = 200;
+
+// Estado de la máquina de búsqueda de límites
+// Contador de pasos y variables de flanco detection
 
 // Inicializar controlador (simulación: siempre exitoso)
 bool stepper_motor_init() {
